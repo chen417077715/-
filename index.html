@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>八人炸金花 · 定制规则版 (底5/闷10/看20)</title>
+<script src="vendor/tailwind.js" onerror="this.onerror=null;this.src='https://cdn.tailwindcss.com'"></script>
+<script src="vendor/Tone.js" onerror="this.onerror=null;this.src='https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js'"></script>
+<script src="vendor/mqtt.min.js" onerror="this.onerror=null;this.src='https://unpkg.com/mqtt/dist/mqtt.min.js'"></script>
+<link rel="stylesheet" href="vendor/noto-sans-sc.css" onerror="this.remove()">
+<style>
+:root { --font-ui: 'Noto Sans SC', 'PingFang SC', 'HarmonyOS Sans SC', 'MiSans', 'Source Han Sans SC', 'Microsoft YaHei', system-ui, -apple-system, sans-serif; }
+* { box-sizing: border-box; user-select: none; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; font-family: var(--font-ui); }
+html, body { height: 100%; height: 100dvh; max-height: 100dvh; margin: 0; padding: 0; overscroll-behavior: none; touch-action: manipulation; }
+#appCanvas { width: 824px; height: 380px; display: flex; flex-direction: column; justify-content: space-between; position: relative; overflow: hidden; background: transparent; box-sizing: border-box; padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+#lobbyModal, #rulesModal, #compareModal, #compareConfirmModal { position: fixed !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100vw !important; height: 100vh !important; max-height: 100vh !important; overflow-y: auto !important; overflow-x: hidden !important; -webkit-overflow-scrolling: touch !important; padding: 8px !important; display: flex !important; align-items: center !important; justify-content: center !important; box-sizing: border-box !important; }
+#lobbyModal.hidden, #rulesModal.hidden, #compareModal.hidden, #compareConfirmModal.hidden { display: none !important; pointer-events: none !important; visibility: hidden !important; }
+#lobbyModal #lobbyEntrySection.hidden, #lobbyModal #lobbyRoomSection.hidden, #lobbyModal #hostControlsArea.hidden, #lobbyModal #guestWaitingTip.hidden, #lobbyModal .hidden { display: none !important; }
+#lobbyModal .lobby-entry { display: grid !important; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; gap: 6px !important; }
+#lobbyModal .lobby-entry > div { min-width: 0 !important; overflow: hidden !important; padding: 6px !important; }
+#lobbyModal .lobby-entry > div:last-child { grid-column: 1 / -1 !important; }
+#lobbyModal .lobby-room { display: flex !important; flex-direction: column !important; gap: 5px !important; }
+#lobbyModal > div, #rulesModal > div, #compareModal > div, #compareConfirmModal > div { max-height: calc(100vh - 16px) !important; overflow-y: auto !important; overflow-x: hidden !important; margin: 0 !important; border-radius: 16px !important; padding: 10px !important; font-size: 12px !important; box-sizing: border-box !important; }
+body { background: radial-gradient(ellipse 78% 66% at 50% 53%, #229954 0%, #197a42 58%, #115830 84%, #0a3c20 100%), linear-gradient(180deg, #38bdf8 0%, #0284c7 45%, #0369a1 100%); overflow: hidden; width: 100vw; color: #f8fafc; }
+.felt-pattern { background-image: radial-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 0), radial-gradient(ellipse 84% 72% at 50% 53%, transparent 96.5%, rgba(251, 191, 36, 0.55) 97.3%, rgba(146, 64, 14, 0.92) 98.4%, rgba(69, 26, 3, 0.96) 100%), radial-gradient(ellipse 82% 70% at 50% 53%, rgba(255, 255, 255, 0.08) 0%, transparent 65%); background-size: 18px 18px, 100% 100%, 100% 100%; }
+.felt-pattern::before { content: "♠ ♥ 八人炸金花 ♦ ♣"; position: fixed; top: 52%; left: 50%; transform: translate(-50%, -50%); font-size: clamp(1.3rem, 3vw, 2.3rem); font-weight: 900; letter-spacing: 0.25em; color: rgba(255, 255, 255, 0.05); pointer-events: none; white-space: nowrap; z-index: 0; }
+.playing-card { position: relative; background: linear-gradient(145deg, #ffffff 0%, #f1f5f9 100%); border-radius: 5px; box-shadow: -1px 2px 6px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.85); flex-shrink: 0; transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease; }
+.playing-card.seen-card { background: linear-gradient(145deg, #f5f3ff 0%, #ede9fe 58%, #ddd6fe 100%); box-shadow: -1px 2px 8px rgba(139, 92, 246, 0.55), 0 0 0 1.5px #a855f7, inset 0 0 0 1px rgba(237, 233, 254, 0.9); }
+.playing-card.winner-card { background: linear-gradient(145deg, #fff1f2 0%, #ffe4e6 58%, #fecdd3 100%); box-shadow: -1px 2px 10px rgba(225, 29, 72, 0.65), 0 0 0 1.5px #fb7185, inset 0 0 0 1px rgba(254, 205, 211, 0.9); transform: translateY(-3px); }
+.playing-card.seen-card.winner-card { background: linear-gradient(145deg, #f3e8ff 0%, #fae8ff 58%, #f5d0fe 100%); box-shadow: -1px 2px 10px rgba(192, 38, 211, 0.7), 0 0 0 1.5px #e879f9, inset 0 0 0 1px rgba(250, 232, 255, 0.95); transform: translateY(-3px); }
+.card-back { background: linear-gradient(135deg, #991b1b 0%, #7f1d1d 100%); border: 1.5px solid #fde68a; border-radius: 5px; box-shadow: -1px 2px 5px rgba(0,0,0,0.45); flex-shrink: 0; }
+.card-back-inner { width: 100%; height: 100%; background-image: repeating-linear-gradient(45deg, rgba(253, 230, 138, 0.16) 0, rgba(253, 230, 138, 0.16) 3px, transparent 3px, transparent 6px); border-radius: 3px; }
+.folded-seat { opacity: 0.52; filter: grayscale(0.8); }
+.empty-seat-box { opacity: 0.42; border-style: dashed !important; }
+@keyframes popBanner { 0% { transform: scale(0.4) translateY(15px); opacity: 0; } 60% { transform: scale(1.08) translateY(-2px); opacity: 1; } 100% { transform: scale(1) translateY(0); opacity: 1; } }
+.animate-banner { animation: popBanner 0.32s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+@keyframes potPulseGlow { 0% { transform: scale(1); box-shadow: 0 0 16px rgba(245, 158, 11, 0.3); } 45% { transform: scale(1.12); box-shadow: 0 0 28px rgba(251, 191, 36, 0.85); border-color: #fde68a; } 100% { transform: scale(1); box-shadow: 0 0 16px rgba(245, 158, 11, 0.3); } }
+.pot-pulse { animation: potPulseGlow 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+@keyframes timerUrgentPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+.timer-urgent { animation: timerUrgentPulse 0.65s infinite ease-in-out; }
+#appCanvas header#topBar { height: 28px !important; min-height: 28px !important; max-height: 28px !important; padding: 1px 8px !important; flex-wrap: nowrap !important; overflow: hidden !important; }
+.seat-node { position: absolute; z-index: 15; transition: all 0.2s ease; }
+#seatWrap1 { right: 8px; bottom: 52px; }
+#seatWrap2 { right: 8px; top: 54px; }
+#seatWrap3 { right: 175px; top: 4px; }
+#seatWrap4 { left: 50%; top: 4px; transform: translateX(-50%); }
+#seatWrap5 { left: 175px; top: 4px; }
+#seatWrap6 { left: 8px; top: 54px; }
+#seatWrap7 { left: 8px; bottom: 52px; }
+</style>
+</head>
+<body class="felt-pattern flex flex-col justify-between relative">
+
+<!-- ==================== ★ 新增：退出计数与动态密码验证锁 (含 plus.io 防卸载) ★ ==================== -->
+<div id="bootAuthLock" style="position:fixed;inset:0;z-index:99999;display:none;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 35%,#1e293b 0%,#090d16 100%);padding:16px;">
+    <div style="width:100%;max-width:360px;background:rgba(15,23,42,0.96);border:2px solid rgba(251,191,36,0.75);border-radius:20px;padding:20px;box-shadow:0 20px 50px rgba(0,0,0,0.75);color:#f8fafc;text-align:center;">
+        <div style="font-size:18px;font-weight:900;color:#fbbf24;margin-bottom:6px;">🔐 动态密码验证</div>
+        <div style="font-size:12px;color:#cbd5e1;line-height:1.5;margin-bottom:12px;">
+            游戏已累计退出 5 次，本次启动需进行动态验证，验证通过一次后本机永久免输。请将下方「本机设备码」发给管理员获取动态密码：
+        </div>
+        <div style="background:rgba(0,0,0,0.45);border:1px solid rgba(251,191,36,0.35);border-radius:12px;padding:10px;margin-bottom:12px;">
+            <div style="font-size:11px;color:#94a3b8;margin-bottom:4px;">本机设备码（一机一码）</div>
+            <div id="bootChallengeCode" style="font-size:24px;font-weight:900;letter-spacing:6px;color:#38bdf8;font-family:monospace;">------</div>
+            <button type="button" onclick="copyBootChallenge()" style="margin-top:6px;padding:3px 10px;border-radius:8px;background:rgba(56,189,248,0.18);border:1px solid rgba(56,189,248,0.5);color:#7dd3fc;font-size:11px;font-weight:700;cursor:pointer;">
+                📋 复制设备码
+            </button>
+        </div>
+        <input id="bootPassInput" type="text" inputmode="numeric" maxlength="6" placeholder="输入6位动态密码"
+            style="width:100%;padding:10px 12px;border-radius:12px;background:rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.25);color:#fff;font-size:18px;font-weight:900;letter-spacing:6px;text-align:center;outline:none;margin-bottom:10px;" />
+        <button type="button" onclick="verifyBootPasscode()"
+            style="width:100%;padding:11px;border-radius:12px;background:linear-gradient(90deg,#f59e0b,#f97316);border:none;color:#000;font-size:14px;font-weight:900;cursor:pointer;box-shadow:0 6px 18px rgba(245,158,11,0.35);">
+            验证并进入游戏
+        </button>
+        <div id="bootAuthMsg" style="min-height:18px;margin-top:8px;font-size:12px;font-weight:700;color:#fda4af;"></div>
+    </div>
+</div>
+
+<script>
+(function () {
+    // ★ 核心配置区
+    var DYN_SECRET = 'HG_DDZ_53_LAIZI_2026_KEY'; 
+    var WINDOW_SEC = 600;
+    var REQUIRED_EXIT_COUNT = 5;
+    var MIN_STAY_MS = 3000; 
+    
+    // ★ 关键修复：获取真实设备ID并拼接到Key中，实现一机一码防重置
+    var deviceId = '';
+    if (window.plus && plus.device) {
+        deviceId = plus.device.uuid || 'unknown_device';
+    } else {
+        // 降级方案：浏览器环境用屏幕+UA生成伪ID
+        deviceId = btoa(window.screen.width + '_' + window.screen.height + '_' + navigator.userAgent).substring(0, 16);
+    }
+
+    // 将设备ID拼接到存储Key中
+    var STORAGE_UNLOCKED_KEY = 'HG_ZJH_UNLOCK_' + deviceId; 
+    var STORAGE_CHALLENGE_KEY = 'HG_ZJH_CHALLENGE_' + deviceId;
+    var STORAGE_EXIT_COUNT_KEY = 'HG_ZJH_EXIT_' + deviceId;
+    
+    var lockEl = document.getElementById('bootAuthLock');
+    var canvasEl = document.getElementById('appCanvas');
+    var bootTimestamp = Date.now();
+    var exitRecordedInCurrentCycle = false;
+
+    // ★ 核心修复：使用 plus.storage 代替 localStorage，防卸载能力更强
+    function readPersist(key) {
+        var val = null;
+        // 1. 优先读取 HBuilderX 原生持久化存储
+        try { 
+            if (window.plus && plus.storage) {
+                val = plus.storage.getItem(key);
+            }
+        } catch (e) {}
+        
+        // 2. 如果原生存储没有，再查 LocalStorage (兼容旧数据或浏览器调试)
+        if (!val) {
+            try { val = localStorage.getItem(key); } catch (e) {}
+        }
+        
+        // 3. 最后查 Cookie
+        if (!val) {
+            try {
+                var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + key + '=([^;]*)'));
+                if (m) val = decodeURIComponent(m[1]);
+            } catch (e) {}
+        }
+        return val;
+    }
+
+    function writePersist(key, val) {
+        // 1. 同步写入 HBuilderX 原生存储 (核心防卸载手段)
+        try { 
+            if (window.plus && plus.storage) {
+                plus.storage.setItem(key, val);
+            }
+        } catch (e) {}
+        
+        // 2. 兼容写入 LocalStorage 和 Cookie
+        try { localStorage.setItem(key, val); } catch (e) {}
+        try { 
+            document.cookie = key + '=' + encodeURIComponent(val) + '; path=/; max-age=315360000; SameSite=Lax'; 
+        } catch (e) {}
+    }
+
+    function isAlreadyUnlocked() { return readPersist(STORAGE_UNLOCKED_KEY) === '1'; }
+    function markUnlocked() { writePersist(STORAGE_UNLOCKED_KEY, '1'); }
+    
+    function getExitCount() {
+        var raw = readPersist(STORAGE_EXIT_COUNT_KEY);
+        var n = parseInt(raw || '0', 10);
+        return isNaN(n) || n < 0 ? 0 : n;
+    }
+
+    // ★ 渲染左上角退出计数角标
+    function renderExitBadge() {
+        if (isAlreadyUnlocked()) { removeExitBadge(); return; }
+        var el = document.getElementById('bootExitBadge');
+        if (!el) {
+            el = document.createElement('div');
+            el.id = 'bootExitBadge';
+            el.style.cssText = 'position:fixed;left:6px;top:6px;z-index:2147483647;padding:3px 8px;border-radius:10px;' +
+                'background:rgba(0,0,0,0.65);color:#4ade80;font-size:11px;font-weight:700;font-family:sans-serif;pointer-events:none;';
+            (document.body || document.documentElement).appendChild(el);
+        }
+        el.textContent = '退出 ' + getExitCount() + '/' + REQUIRED_EXIT_COUNT;
+    }
+
+    function removeExitBadge() {
+        var el = document.getElementById('bootExitBadge');
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+    }
+
+    // 记录退出次数（仅在停留超过3秒时记录，防止闪退误判）
+    function recordGameExitOnce() {
+        if (exitRecordedInCurrentCycle) return;
+        if (isAlreadyUnlocked()) return;
+        if (Date.now() - bootTimestamp < MIN_STAY_MS) return;
+        
+        exitRecordedInCurrentCycle = true;
+        writePersist(STORAGE_EXIT_COUNT_KEY, String(getExitCount() + 1));
+        renderExitBadge(); // ★ 每次退出计数后立即刷新角标
+    }
+
+    // 监听各种退出/隐藏事件
+    window.addEventListener('pageshow', function () { bootTimestamp = Date.now(); exitRecordedInCurrentCycle = false; });
+    window.addEventListener('pagehide', recordGameExitOnce);
+    window.addEventListener('beforeunload', recordGameExitOnce);
+    document.addEventListener('pause', recordGameExitOnce, false);
+    document.addEventListener('resume', function () { bootTimestamp = Date.now(); exitRecordedInCurrentCycle = false; }, false);
+    document.addEventListener('visibilitychange', function () {
+        if (document.hidden) { recordGameExitOnce(); } 
+        else { bootTimestamp = Date.now(); exitRecordedInCurrentCycle = false; }
+    }, false);
+
+    // 初始化判断 (同步执行，保证启动速度)
+    if (isAlreadyUnlocked() || getExitCount() < REQUIRED_EXIT_COUNT) {
+        if (lockEl) lockEl.style.display = 'none';
+        if (canvasEl) canvasEl.style.visibility = 'visible';
+        renderExitBadge(); // ★ 未达阈值时也显示角标
+        return; 
+    }
+
+    // 生成/获取固定设备码
+    function getOrCreateDeviceChallenge() {
+        var saved = readPersist(STORAGE_CHALLENGE_KEY);
+        if (saved && /^\d{6}$/.test(saved)) return saved;
+        var created = String(Math.floor(100000 + Math.random() * 900000));
+        writePersist(STORAGE_CHALLENGE_KEY, created);
+        return created;
+    }
+
+    // djb2 哈希算法
+    function calcHashCode(inputStr) {
+        var h = 2166136261;
+        for (var i = 0; i < inputStr.length; i++) {
+            h ^= inputStr.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        var num = (h >>> 0) % 1000000;
+        return String(num).padStart(6, '0');
+    }
+
+    var sessionNonce = getOrCreateDeviceChallenge();
+    var challengeEl = document.getElementById('bootChallengeCode');
+    if (challengeEl) challengeEl.textContent = sessionNonce;
+
+    // 计算当前有效的动态密码
+    function getValidCodesForChallenge(challenge) {
+        var nowBucket = Math.floor(Date.now() / 1000 / WINDOW_SEC);
+        return [
+            calcHashCode(DYN_SECRET + '|' + challenge + '|' + nowBucket),
+            calcHashCode(DYN_SECRET + '|' + challenge + '|' + (nowBucket - 1))
+        ];
+    }
+
+    // 锁定界面
+    if (lockEl) lockEl.style.display = 'flex';
+    if (canvasEl) canvasEl.style.visibility = 'hidden';
+
+    window.copyBootChallenge = function () {
+        var temp = document.createElement('input');
+        temp.value = sessionNonce;
+        document.body.appendChild(temp);
+        temp.select();
+        try { document.execCommand('copy'); } catch (e) {}
+        document.body.removeChild(temp);
+        var msg = document.getElementById('bootAuthMsg');
+        if (msg) {
+            msg.style.color = '#34d399';
+            msg.textContent = '本机设备码 ' + sessionNonce + ' 已复制';
+        }
+    };
+
+    window.verifyBootPasscode = function () {
+        var inputEl = document.getElementById('bootPassInput');
+        var msgEl = document.getElementById('bootAuthMsg');
+        var val = (inputEl && inputEl.value ? inputEl.value : '').trim();
+        
+        if (!/^\d{6}$/.test(val)) {
+            if (msgEl) {
+                msgEl.style.color = '#fda4af';
+                msgEl.textContent = '请输入 6 位数字动态密码';
+            }
+            return;
+        }
+
+        var validCodes = getValidCodesForChallenge(sessionNonce);
+        if (validCodes.indexOf(val) !== -1) {
+            markUnlocked(); // 标记永久解锁
+            if (lockEl) lockEl.style.display = 'none';
+            if (canvasEl) canvasEl.style.visibility = 'visible';
+            removeExitBadge(); // 解锁后移除角标
+        } else {
+            if (msgEl) {
+                msgEl.style.color = '#fda4af';
+                msgEl.textContent = '动态密码错误或已过期，请重新核对设备码';
+            }
+        }
+    };
+})();
+</script>
+<!-- ==================== 验证锁结束 ==================== -->
+
+<div id="appCanvas">
+<header id="topBar" class="w-full bg-black/45 backdrop-blur-md border-b border-amber-500/25 flex items-center justify-between gap-2 z-30">
+<div class="flex items-center gap-1.5 shrink-0">
+<div class="flex items-center gap-1 bg-gradient-to-r from-amber-600/30 to-amber-500/10 border border-amber-400/40 px-2 py-0.5 rounded-lg">
+<span class="text-amber-400 font-black text-xs tracking-wide">🃏 八人炸金花</span>
+<span class="text-[10px] bg-amber-500/20 text-amber-200 px-1 rounded">底5/闷10/看20</span>
+</div>
+<button onclick="toggleRulesModal(true)" class="px-2 py-0.5 rounded-lg bg-emerald-800/80 hover:bg-emerald-700 text-emerald-100 text-[11px] font-bold border border-emerald-500/40 shadow transition flex items-center gap-1"><span>📜</span><span>规则</span></button>
+<button id="soundToggleBtn" onclick="toggleSound()" class="px-1.5 py-0.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-amber-300 border border-slate-600/50 text-[11px] transition" title="开关音效">🔊</button>
+<button onclick="openLobbyModal()" class="px-2 py-0.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 text-white text-[11px] font-bold border border-amber-400/50 shadow transition flex items-center gap-1"><span>👥</span><span id="headerRoomBadge">联机大厅</span></button>
+</div>
+<div class="flex items-center gap-3 bg-black/50 px-3 py-0.5 rounded-xl border border-amber-400/30 shadow-inner shrink-0">
+<div class="flex items-center gap-1"><span class="text-[10px] text-sky-200/80">💰 单注(看):</span><span id="currentStakeDisplay" class="text-xs font-extrabold text-sky-300">10 分 (闷5)</span></div>
+<div class="h-3.5 w-px bg-white/15"></div>
+<div class="flex items-center gap-1"><span class="text-[10px] text-rose-200/80">🔄 轮数:</span><span id="roundDisplay" class="text-xs font-extrabold text-rose-400">0 / 30 轮</span></div>
+</div>
+<div class="flex items-center gap-1.5 bg-black/40 px-2 py-0.5 rounded-lg border border-white/10 shrink-0">
+<button id="rule235Btn" onclick="toggle235Rule()" class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 transition">✨ 235吃豹子: 开</button>
+</div>
+</header>
+<div id="topSettlementBanner" class="hidden w-full bg-gradient-to-r from-slate-950/95 via-amber-950/90 to-slate-950/95 border-b border-amber-400/60 px-3 py-1 z-30 shadow-xl">
+<div class="flex items-center justify-between gap-2">
+<div class="flex items-center gap-2 min-w-0"><span id="topSettleTitle" class="text-xs font-black text-amber-400 shrink-0">👑 玩家获胜！</span><span id="topSettleDetail" class="text-[10px] text-slate-200 bg-black/45 px-2 py-0.5 rounded border border-white/10 truncate"></span></div>
+<div id="topSettleScores" class="flex items-center gap-1 text-[10px] overflow-x-auto max-w-[360px] shrink-0"></div>
+</div>
+</div>
+<main id="gameTable" class="relative flex-1 w-full overflow-hidden">
+<div id="seatWrap1" class="seat-node"></div>
+<div id="seatWrap2" class="seat-node"></div>
+<div id="seatWrap3" class="seat-node"></div>
+<div id="seatWrap4" class="seat-node"></div>
+<div id="seatWrap5" class="seat-node"></div>
+<div id="seatWrap6" class="seat-node"></div>
+<div id="seatWrap7" class="seat-node"></div>
+<div style="position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);" class="flex flex-col items-center justify-center pointer-events-none z-20 px-2 text-center">
+<div id="centerPotBadge" class="flex flex-col items-center justify-center px-5 py-1.5 rounded-full bg-gradient-to-b from-amber-950/90 via-black/85 to-emerald-950/90 backdrop-blur-md border-2 border-amber-400/80 shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all">
+<div class="flex items-center gap-1 text-[10px] font-bold text-amber-200/90 tracking-wider"><span>🪙</span><span>当前总底池</span></div>
+<div class="flex items-baseline gap-0.5"><span id="jackpotDisplay" class="text-2xl font-black text-amber-400 drop-shadow-[0_2px_6px_rgba(251,191,36,0.5)] leading-none">0</span><span class="text-xs font-extrabold text-amber-300">分</span></div>
+</div>
+<div id="rule3pBanner" class="hidden mt-1 px-2 py-0.5 rounded-lg bg-purple-950/85 border border-purple-400/70 text-purple-200 text-[10px] font-black shadow">🔒 明暗共存：全场禁比牌 · 自由闷牌</div>
+<div id="centerToast" class="hidden mt-1.5 px-3 py-1 rounded-xl bg-black/85 border border-amber-400/60 text-amber-300 font-black text-xs shadow-2xl animate-banner max-w-[280px]"></div>
+</div>
+<div style="position:absolute;left:50%;bottom:3px;transform:translateX(-50%);width:100%;" class="flex flex-col items-center justify-end z-20">
+<div id="p0CardsArea" class="min-h-[58px] mb-1 flex flex-col items-center justify-center"></div>
+<div id="actionBar" class="min-h-[26px] mb-1 flex items-center justify-center gap-2 px-2"></div>
+<div id="player0Panel" class="flex items-center gap-2.5 bg-black/65 backdrop-blur-md px-3.5 py-0.5 rounded-xl border border-amber-400/40 shadow-lg">
+<div class="relative flex items-center gap-1.5"><div id="p0Avatar" class="w-5 h-5 rounded-full bg-gradient-to-br from-amber-400 to-orange-600 flex items-center justify-center text-[11px] font-black text-black shadow">😎</div><span id="p0Name" class="text-xs font-black text-white">我 (玩家)</span></div>
+<div class="h-3 w-px bg-white/20"></div>
+<div class="text-xs font-black text-amber-400">总分: <span id="p0Score">500</span></div>
+<div class="h-3 w-px bg-white/20"></div>
+<div class="text-[11px] font-bold text-emerald-300">已投: <span id="p0Invested">0</span> 分</div>
+<span id="p0StatusBadge" class="px-2 py-0.2 rounded bg-slate-700 text-slate-200 text-[10px] font-bold">准备中</span>
+<span id="p0TimerBadge" class="hidden px-2 py-0.2 rounded-full bg-amber-500 text-black text-[10px] font-black shadow">⏱ 10s</span>
+</div>
+<button id="bottomNextRoundBtn" onclick="startNewRound()" class="hidden mt-1 px-6 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-black text-xs shadow-lg shadow-amber-500/30 transition active:scale-95">继续下一局 ▶</button>
+</div>
+<button id="hostRestartBtn" onclick="hostRestartRound()" class="hidden" style="position:absolute;left:6px;bottom:3px;z-index:35;display:none;align-items:center;gap:4px;padding:4px 9px;border-radius:8px;background:rgba(217,119,6,.9);border:1px solid rgba(251,191,36,.85);color:#000;font-size:10px;font-weight:900;line-height:1.2;box-shadow:0 2px 8px rgba(0,0,0,.45);cursor:pointer;">🔄 重开一局</button>
+</main>
+</div>
+<div id="compareModal" class="hidden fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+<div class="bg-slate-900 border-2 border-amber-400/70 rounded-2xl max-w-sm w-full p-4 shadow-2xl">
+<div class="flex items-center justify-between mb-2"><h3 class="text-sm font-black text-amber-400 flex items-center gap-1.5"><span>⚔️</span><span>选择要发起比牌的对手</span></h3><button onclick="closeCompareModal()" class="text-slate-400 hover:text-white text-base font-bold px-1.5">✕</button></div>
+<p id="compareCostTip" class="text-xs text-slate-300 mb-3">全程可发起比牌（跟同一玩家比牌3次后对方不许拒绝，必须同意），败者直接出局！</p>
+<div id="compareTargetList" class="flex flex-col gap-1.5 max-h-52 overflow-y-auto"></div>
+</div>
+</div>
+<div id="compareConfirmModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+<div class="bg-slate-900 border-2 border-rose-400/80 rounded-2xl max-w-xs w-full p-4 shadow-2xl text-center">
+<div class="text-sm font-black text-rose-300 mb-1.5">⚔️ 收到比牌挑战</div>
+<p id="compareConfirmDesc" class="text-xs text-slate-200 mb-3 leading-relaxed">对方向您发起比牌，是否同意？</p>
+<div class="flex items-center justify-center gap-2.5">
+<button id="agreeCompareBtn" onclick="respondCompareRequest(true)" class="flex-1 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 text-black font-black text-xs shadow">✅ 同意比牌</button>
+<button id="rejectCompareBtn" onclick="respondCompareRequest(false)" class="flex-1 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 text-white font-black text-xs shadow">❌ 拒绝比牌</button>
+</div>
+</div>
+</div>
+<div id="lobbyModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+<div class="bg-slate-900 border-2 border-amber-400/70 rounded-3xl max-w-lg w-full p-4 shadow-2xl">
+<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:5px;"><h2 style="font-size:14px;font-weight:900;color:#fbbf24;display:flex;align-items:center;gap:6px;"><span>👥</span><span>八人好友联机大厅（满 2 人即可开局）</span></h2><button onclick="closeLobbyModal()" style="width:26px;height:26px;border-radius:50%;background:rgba(255,255,255,.1);color:#fff;font-weight:700;line-height:1;">✕</button></div>
+<div id="netLineBar" style="margin-bottom:6px;padding:5px 8px;border-radius:9px;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.12);font-size:11px;color:#cbd5e1;line-height:1.5"></div>
+<div style="margin-bottom:6px;display:flex;align-items:center;gap:6px;"><label style="flex-shrink:0;font-size:11px;color:#cbd5e1;font-weight:700;">昵称</label><input id="nicknameInput" type="text" maxlength="10" placeholder="输入你的昵称..." style="flex:1;min-width:0;padding:4px 9px;border-radius:8px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.2);color:#fff;font-size:12px;font-weight:700;" /></div>
+<div id="lobbyEntrySection" class="lobby-entry">
+<div style="background:rgba(255,255,255,.05);padding:8px;border-radius:12px;border:1px solid rgba(255,255,255,.1);"><div style="font-size:11px;color:#fcd34d;font-weight:700;margin-bottom:5px;">方式一：做房主建房（支持最多8人）</div><button onclick="createOnlineRoom()" style="width:100%;padding:6px;border-radius:9px;background:linear-gradient(90deg,#f59e0b,#f97316);color:#000;font-weight:900;font-size:12px;border:none;">➕ 创建 8 人好友房间</button></div>
+<div style="background:rgba(255,255,255,.05);padding:8px;border-radius:12px;border:1px solid rgba(255,255,255,.1);"><div style="font-size:11px;color:#7dd3fc;font-weight:700;margin-bottom:5px;">方式二：输入好友的 6 位房间号</div><div style="display:flex;gap:6px;"><input id="roomCodeInput" type="text" maxlength="6" placeholder="839201" style="flex:1;min-width:0;padding:6px 8px;border-radius:9px;background:rgba(0,0,0,.5);border:1px solid rgba(255,255,255,.2);color:#fff;text-align:center;letter-spacing:2px;font-weight:900;font-size:13px;" /><button onclick="joinOnlineRoom()" style="flex-shrink:0;padding:6px 14px;border-radius:9px;background:#0284c7;color:#fff;font-weight:900;font-size:12px;border:none;">加入房间</button></div></div>
+<div style="text-align:center;"><button onclick="switchToOfflineMode()" style="font-size:11px;color:#94a3b8;text-decoration:underline;background:none;border:none;">切换到单机人机练习模式</button></div>
+</div>
+<div id="lobbyRoomSection" class="hidden lobby-room">
+<div style="display:flex;align-items:center;justify-content:space-between;background:rgba(245,158,11,.15);border:1px solid rgba(251,191,36,.5);padding:5px 10px;border-radius:10px;"><div><div style="font-size:10px;color:#fde68a;">房间号（分享给好友，满2人即可开局）</div><div id="displayRoomCode" style="font-size:17px;font-weight:900;color:#fbbf24;letter-spacing:3px;line-height:1.1;">------</div></div><button onclick="copyRoomCode()" style="padding:4px 10px;border-radius:8px;background:#f59e0b;color:#000;font-weight:900;font-size:11px;border:none;">📋 复制房号</button></div>
+<div><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;"><span style="font-size:11px;color:#cbd5e1;font-weight:700;">牌桌座位（共 8 席，<span id="occupiedCountLabel" style="color:#34d399;">1</span> 人在座）：</span></div><div id="roomSeatsList" style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;"></div></div>
+<div id="hostControlsArea" class="hidden" style="display:flex;gap:6px;"><button onclick="addOneAIToRoom()" style="padding:6px 10px;border-radius:9px;background:#334155;color:#e2e8f0;font-weight:700;font-size:11px;border:1px solid #64748b;">🤖 +1 电脑</button><button onclick="clearAIInRoom()" style="padding:6px 10px;border-radius:9px;background:#1e293b;color:#94a3b8;font-weight:700;font-size:11px;border:1px solid #475569;">清空电脑</button><button onclick="hostStartOnlineGame()" style="flex:1;padding:6px;border-radius:9px;background:linear-gradient(90deg,#10b981,#14b8a6);color:#000;font-weight:900;font-size:12px;border:none;">🚀 立即开始对局 (≥2人)</button></div>
+<div id="guestWaitingTip" class="hidden" style="text-align:center;font-size:11px;color:#6ee7b7;font-weight:700;padding:5px;background:rgba(6,78,59,.5);border-radius:9px;border:1px solid rgba(16,185,129,.3);">⏳ 已入座，等待房主点击开始游戏...</div>
+<div style="display:flex;align-items:center;justify-content:center;gap:10px;"><button onclick="leaveOnlineRoom()" style="padding:5px 14px;border-radius:9px;background:rgba(244,63,94,.25);border:1px solid rgba(244,63,94,.6);color:#fda4af;font-weight:700;font-size:11px;">✕ 退出游戏</button><button onclick="closeLobbyModal()" style="padding:5px 14px;border-radius:9px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);color:#e2e8f0;font-weight:700;font-size:11px;">收起</button></div>
+</div>
+<div style="margin-top:5px;padding-top:4px;border-top:1px solid rgba(255,255,255,.1);font-size:10px;color:#94a3b8;display:flex;align-items:center;justify-content:space-between;"><span>联机状态: <span id="netStatusText" style="color:#34d399;font-weight:700;">连接中...</span></span><span id="myUidShort" style="font-family:monospace;opacity:.6;"></span></div>
+</div>
+</div>
+<div id="rulesModal" class="hidden fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+<div class="bg-slate-900 border border-amber-400/50 rounded-3xl max-w-xl w-full flex flex-col shadow-2xl">
+<div class="p-3 border-b border-white/10 flex items-center justify-between"><h2 class="text-base font-black text-amber-400">📜 八人炸金花 · 定制规则</h2><button onclick="toggleRulesModal(false)" class="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold">✕</button></div>
+<div class="p-3 overflow-y-auto space-y-2.5 text-xs text-slate-200 leading-relaxed">
+<div class="bg-white/5 p-2.5 rounded-xl border border-white/10"><h3 class="font-black text-amber-300 mb-1">1. 牌型大小比较（从大到小）</h3><ul class="list-disc list-inside space-y-0.5 text-slate-300"><li><b>豹子</b> > <b>顺金</b> > <b>金花</b> > <b>顺子</b> > <b>对子</b> > <b>单张</b>。</li><li><b>235吃豹子</b>：开启时，散牌 235 可吃掉豹子。</li></ul></div>
+<div class="bg-purple-500/10 p-2.5 rounded-xl border border-purple-400/40"><h3 class="font-black text-purple-300 mb-1">2. 投注与封顶规则</h3><ul class="list-disc list-inside space-y-0.5 text-slate-300"><li><b>底注与轮数</b>：开局每人交 <b>5 分</b> 入底池；每局上限 <b>30 轮</b>。</li><li><b>档位</b>：当前注（闷牌价）可选 <b>5</b> 或 <b>10</b>。看牌价 = 闷牌价 × 2。</li><li><b>花费</b>：闷牌跟/加花 5 或 10；看牌跟/加花 10 或 20。</li><li><b>比牌</b>：全程可发起比牌（闷牌花 5/10，看牌花 10/20）。</li><li><b>封顶</b>：闷牌最大 <b>10</b>，看牌最大 <b>20</b>（20 封顶）。</li><li><b>牌面颜色</b>：已看牌玩家的手牌显示为<b>紫色</b>，方便区分明暗牌。</li></ul></div>
+<div class="bg-white/5 p-2.5 rounded-xl border border-white/10"><h3 class="font-black text-sky-300 mb-1">3. 残局与比牌规则</h3><ul class="list-disc list-inside space-y-0.5 text-slate-300"><li><b>全程可比 · 3次不许拒绝</b>：场上同时有看牌和闷牌玩家时，<b>全场禁止比牌</b>；发起比牌需对方同意（拒绝则退回本次比牌注），但<b>跟同一玩家比牌第 3 次时，对方不许拒绝，必须同意</b>。</li><li><b>自由闷牌</b>：已取消闷牌轮数限制，闷牌玩家可随时看牌或继续闷牌。</li><li><b>2人解禁</b>：只剩 2 人时，解除明暗禁比限制，可无限闷、随意比。</li></ul></div>
+<div class="bg-white/5 p-2.5 rounded-xl border border-white/10"><h3 class="font-black text-emerald-300 mb-1">4. 超时托管规则</h3><ul class="list-disc list-inside space-y-0.5 text-slate-300"><li><b>限时 10 秒</b>：每次行动限时 <b>10 秒</b>。</li><li><b>第一次超时</b>：系统自动为您<b>跟注</b>。</li><li><b>第二次超时</b>：系统自动为您<b>弃牌</b>（计数重置）。</li></ul></div>
+</div>
+<div class="p-3 border-t border-white/10 flex justify-end"><button onclick="toggleRulesModal(false)" class="px-5 py-1.5 rounded-xl bg-amber-500 text-black font-black text-xs">我明白了</button></div>
+</div>
+</div>
+<script type="module">
+const MQTT_BROKERS = ['wss://broker-cn.emqx.io:8084/mqtt', 'wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+const MQTT_BROKER_DEFAULT = MQTT_BROKERS.slice();
+const MQTT_TOPIC_PREFIX = 'zjh8p_custom_v1';
+const TOTAL_SEATS = 8;
+let mqttBrokerUrl = null, forcedBroker = -1;
+const LS_BROKER = 'zjh8_force_broker';
+function applyForcedBroker() { MQTT_BROKERS.length = 0; MQTT_BROKER_DEFAULT.forEach(u => MQTT_BROKERS.push(u)); if (forcedBroker > 0) { const picked = MQTT_BROKERS.splice(forcedBroker, 1)[0]; MQTT_BROKERS.unshift(picked); } }
+try { const v0 = parseInt(localStorage.getItem(LS_BROKER), 10); if (v0 >= 0 && v0 < MQTT_BROKER_DEFAULT.length) forcedBroker = v0; } catch (e) {}
+window.setForcedBroker = function (idx) { forcedBroker = (idx >= 0 && idx < MQTT_BROKER_DEFAULT.length) ? idx : -1; try { if (forcedBroker < 0) localStorage.removeItem(LS_BROKER); else localStorage.setItem(LS_BROKER, String(forcedBroker)); } catch (e) {} applyForcedBroker(); if (mqttClient) { try { mqttClient.end(true); } catch (e) {} } mqttClient = null; mqttConnected = false; mqttBrokerUrl = null; roomStore.forEach(entry => { entry.subscribed = false; }); renderNetLineBar(); };
+window.getMqttBrokerLabel = function () { if (!mqttConnected || !mqttBrokerUrl) return '未连接'; return (mqttBrokerUrl.match(/\/\/([^:]+)/) || [])[1] || '线路'; };
+function renderNetLineBar() { const bar = document.getElementById('netLineBar'); if (!bar) return; const names = ['① 国内', '② 国际', '③ 备用']; let btns = ''; MQTT_BROKERS.forEach((u, pos) => { const host = (u.match(/\/\/([^:]+)/) || [])[1] || u; const defIdx = MQTT_BROKER_DEFAULT.indexOf(u); const short = host.replace('.emqx.io', '').replace('.hivemq.com', ''); const first = pos === 0; btns += `<button onclick="event.stopPropagation();setForcedBroker(${defIdx})" style="padding:2px 6px;border-radius:6px;font-size:10px;font-weight:700;background:${first ? 'rgba(22,163,74,.9)' : 'rgba(255,255,255,.09)'};color:${first ? '#fff' : '#cbd5e1'};border:1px solid rgba(255,255,255,.22);cursor:pointer">${names[pos]} ${short}</button>`; }); bar.innerHTML = `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap"><span style="color:#fbbf24;font-weight:700">联机线路</span><span style="color:${mqttConnected ? '#4ade80' : '#f87171'}">${window.getMqttBrokerLabel()}${mqttConnected ? '（优先）' : ''}</span></div><div style="display:flex;align-items:center;gap:3px;margin-top:3px;flex-wrap:wrap">${btns}</div>`; }
+window.renderNetLineBar = renderNetLineBar;
+let mqttClient = null, mqttConnected = false;
+function mqttConnect() { return new Promise((resolve) => { if (typeof mqtt === 'undefined') return resolve(false); if (mqttConnected && mqttClient) return resolve(true); const tryNext = (idx) => { if (idx >= MQTT_BROKERS.length) return resolve(false); const url = MQTT_BROKERS[idx]; let client; try { client = mqtt.connect(url, { clientId: 'zjh8_' + Math.random().toString(16).slice(2, 10), connectTimeout: 8000, reconnectPeriod: 3000, clean: true }); } catch (e) { return tryNext(idx + 1); } let settled = false; const done = (ok) => { if (settled) return; settled = true; if (ok) { mqttClient = client; mqttConnected = true; mqttBrokerUrl = url; installGlobalMessageHandler(); client.on('connect', () => { roomStore.forEach((entry, code) => { if (entry.subscribed) { entry.subscribed = false; ensureSubscribed(code); } }); }); resolve(true); } else { try { client.end(true); } catch (e) {} tryNext(idx + 1); } }; client.on('connect', () => done(true)); client.on('error', () => done(false)); setTimeout(() => done(false), 9000); }; applyForcedBroker(); tryNext(0); }); }
+const roomStore = new Map(), topicRoomMap = new Map();
+function doc(_db, ...pathParts) { return { roomCode: String(pathParts[pathParts.length - 1]) }; }
+function getRoomEntry(code) { if (!roomStore.has(code)) { roomStore.set(code, { data: null, listeners: new Set(), subscribed: false }); } return roomStore.get(code); }
+function publishState(code) { const entry = getRoomEntry(code); if (!mqttClient || !mqttConnected || !entry.data) return; try { mqttClient.publish(`${MQTT_TOPIC_PREFIX}/${code}/state`, JSON.stringify({ roomCode: code, data: entry.data, sender: mqttClient.options.clientId, ts: Date.now() }), { qos: 1, retain: true }); } catch (e) {} }
+function notifyListeners(code) { const entry = getRoomEntry(code); if (!entry.data) return; const snap = { exists: () => true, data: () => entry.data }; Promise.resolve().then(() => { entry.listeners.forEach(cb => { try { cb(snap); } catch (e) {} }); }); }
+function ensureSubscribed(code) { const entry = getRoomEntry(code); if (entry.subscribed || !mqttClient) return; entry.subscribed = true; const stateTopic = `${MQTT_TOPIC_PREFIX}/${code}/state`, joinTopic = `${MQTT_TOPIC_PREFIX}/${code}/join`; topicRoomMap.set(stateTopic, code); topicRoomMap.set(joinTopic, code); mqttClient.subscribe([stateTopic, joinTopic], { qos: 1 }); }
+function installGlobalMessageHandler() { if (!mqttClient || mqttClient.__zjh8HandlerInstalled) return; mqttClient.__zjh8HandlerInstalled = true; mqttClient.on('message', (topic, payload) => { const code = topicRoomMap.get(topic); if (!code) return; let msg; try { msg = JSON.parse(payload.toString()); } catch (e) { return; } const entry = getRoomEntry(code); if (topic.endsWith('/join')) { handleJoinRequest(code, msg); return; } if (!msg || !msg.data) return; if (msg.sender && msg.sender === mqttClient.options.clientId && entry.data) return; entry.data = msg.data; notifyListeners(code); }); }
+function handleJoinRequest(code, msg) { if (!msg || !msg.uid) return; const entry = getRoomEntry(code); if (!entry.data && window.OnlineState && window.OnlineState.roomCode === code) { entry.data = window.OnlineState.roomData; } if (!entry.data || entry.data.hostUid !== currentUser?.uid) return; const seats = entry.data.seats || []; if (seats.some(s => s.uid === msg.uid)) return; let idx = seats.findIndex(s => !s.uid && !s.isAI); if (idx === -1) idx = seats.findIndex(s => s.isAI); if (idx === -1) { publishState(code); return; } seats[idx] = { ...seats[idx], uid: msg.uid, name: msg.name || '好友', isAI: false, isActive: true, statusText: '已入座' }; entry.data = { ...entry.data, seats, lastEvent: { id: Date.now(), text: `${msg.name || '好友'} 加入了牌桌` } }; if (window.OnlineState && window.OnlineState.roomCode === code) { window.OnlineState.roomData = entry.data; } publishState(code); notifyListeners(code); }
+async function setDoc(ref, payload) { const code = ref.roomCode; const entry = getRoomEntry(code); entry.data = { ...payload }; await mqttConnect(); ensureSubscribed(code); publishState(code); return true; }
+async function updateDoc(ref, patch) { const code = ref.roomCode; const entry = getRoomEntry(code); entry.data = { ...(entry.data || {}), ...patch }; if (!mqttConnected) await mqttConnect(); ensureSubscribed(code); publishState(code); notifyListeners(code); return true; }
+function onSnapshot(ref, onNext) { const code = ref.roomCode; const entry = getRoomEntry(code); entry.listeners.add(onNext); ensureSubscribed(code); if (entry.data) notifyListeners(code); return () => { entry.listeners.delete(onNext); if (entry.listeners.size === 0 && mqttClient) { try { mqttClient.unsubscribe(`${MQTT_TOPIC_PREFIX}/${code}/state`); mqttClient.unsubscribe(`${MQTT_TOPIC_PREFIX}/${code}/join`); } catch (e) {} entry.subscribed = false; } }; }
+window.mqttJoinRoom = async function (code, nickname) { const ok = await mqttConnect(); if (!ok) return false; ensureSubscribed(code); try { mqttClient.publish(`${MQTT_TOPIC_PREFIX}/${code}/join`, JSON.stringify({ uid: currentUser ? currentUser.uid : '', name: nickname, ts: Date.now() }), { qos: 0 }); return true; } catch (e) { return false; } };
+let currentUser = null, unsubRoom = null;
+function getOrCreateLocalGuestUser() { let guestUid = sessionStorage.getItem('zjh8_guest_uid'); if (!guestUid) { guestUid = 'guest_' + Math.random().toString(36).substring(2, 10); sessionStorage.setItem('zjh8_guest_uid', guestUid); } return { uid: guestUid, isLocalGuest: true }; }
+function applyAuthenticatedUser(user, statusLabel = '在线已就绪') { currentUser = user; const statusEl = document.getElementById('netStatusText'); const uidEl = document.getElementById('myUidShort'); const savedName = document.getElementById('nicknameInput'); if (statusEl) statusEl.textContent = statusLabel; if (uidEl) uidEl.textContent = `ID:${user.uid.slice(0, 6)}`; if (savedName && !savedName.value) { savedName.value = `玩家_${user.uid.slice(0, 4)}`; } }
+window.OnlineState = { enabled: false, roomCode: null, mySeatIndex: 0, isHost: false, roomData: null, lastActionId: null };
+async function initCloudMultiplayer() { applyAuthenticatedUser(getOrCreateLocalGuestUser(), '正在连接联机服务…'); const ok = await mqttConnect(); if (ok) { applyAuthenticatedUser(getOrCreateLocalGuestUser(), '云端在线已就绪'); } else { applyAuthenticatedUser(getOrCreateLocalGuestUser(), '联机服务不可用（单机可用）'); } }
+function getRoomDocRef(code) { return doc(null, code); }
+window.openLobbyModal = function() { document.getElementById('lobbyModal').classList.remove('hidden'); renderLobbyUI(); };
+window.closeLobbyModal = function() { document.getElementById('lobbyModal').classList.add('hidden'); };
+window.copyRoomCode = function() { if (!window.OnlineState.roomCode) return; const tempInput = document.createElement('input'); tempInput.value = window.OnlineState.roomCode; document.body.appendChild(tempInput); tempInput.select(); document.execCommand('copy'); document.body.removeChild(tempInput); showToast(`房间号 ${window.OnlineState.roomCode} 已复制，满 2 人即可开局！`, 2000); };
+window.createOnlineRoom = async function() { if (!currentUser) return; const nickname = (document.getElementById('nicknameInput').value || '').trim() || `房主_${currentUser.uid.slice(0, 4)}`; const code = String(Math.floor(100000 + Math.random() * 900000)); const initialSeats = Array.from({ length: TOTAL_SEATS }, (_, idx) => { if (idx === 0) { return { seat: 0, uid: currentUser.uid, name: nickname, isAI: false, isActive: true, score: 500, hand: [], hasSeen: false, isFolded: false, invested: 0, blindRounds: 0, statusText: '已就绪' }; } return { seat: idx, uid: null, name: '空座位', isAI: false, isActive: false, score: 500, hand: [], hasSeen: false, isFolded: false, invested: 0, blindRounds: 0, statusText: '空位' }; }); const roomPayload = { roomCode: code, hostUid: currentUser.uid, status: 'WAITING', seats: initialSeats, pot: 0, currentStake: 5, roundCount: 0, dealerIndex: 0, currentTurn: 0, turnRemainMs: null, rule235: true, pendingCompare: null, comparePairCounts: {}, lastEvent: { id: Date.now(), text: `${nickname} 创建了 8 人房间` }, settleInfo: null }; await setDoc(getRoomDocRef(code), roomPayload); subscribeToRoom(code); showToast(`房间 ${code} 创建成功！满 2 人即可开始`, 2000); };
+window.joinOnlineRoom = async function() { if (!currentUser) return; const code = (document.getElementById('roomCodeInput').value || '').trim(); if (code.length !== 6) { showToast('请输入完整的 6 位房间号！', 1800); return; } const nickname = (document.getElementById('nicknameInput').value || '').trim() || `好友_${currentUser.uid.slice(0, 4)}`; const ok = await mqttConnect(); if (!ok) { showToast('联机服务连接失败，请检查网络', 2200); return; } showToast('正在申请加入…', 1200); const sent = await mqttJoinRoom(code, nickname); if (!sent) { showToast('加入请求发送失败，请重试', 2000); return; } subscribeToRoom(code); const deadline = Date.now() + 8000; let seated = false; while (Date.now() < deadline) { await new Promise(r => setTimeout(r, 250)); const st = window.OnlineState; if (st.roomData && st.roomData.seats) { if (st.roomData.seats.some(s => s.uid === currentUser?.uid)) { seated = true; break; } } } if (seated) { showToast(`已加入房间 ${code}，等待房主开始游戏`, 2400); } else { showToast('已发送加入请求，若房主未响应请切换相同线路后重试', 2600); } };
+window.addOneAIToRoom = async function() { const st = window.OnlineState; if (!st.enabled || !st.isHost || !st.roomData) return; const aiNames = ['电脑·功夫', '电脑·诸葛', '电脑·阿狸', '电脑·悟空', '电脑·貂蝉', '电脑·吕布', '电脑·赵云']; const seats = [...st.roomData.seats]; const emptyIdx = seats.findIndex(s => !s.uid && !s.isAI); if (emptyIdx === -1) { showToast('8个座位已全部坐满！', 1500); return; } const aiName = aiNames[(emptyIdx - 1 + aiNames.length) % aiNames.length]; seats[emptyIdx] = { ...seats[emptyIdx], uid: `AI_${emptyIdx}`, name: aiName, isAI: true, isActive: true, statusText: 'AI就绪' }; await updateDoc(getRoomDocRef(st.roomCode), { seats }); };
+window.clearAIInRoom = async function() { const st = window.OnlineState; if (!st.enabled || !st.isHost || !st.roomData) return; const seats = st.roomData.seats.map(s => { if (s.isAI) { return { ...s, uid: null, name: '空座位', isAI: false, isActive: false, statusText: '空位' }; } return s; }); await updateDoc(getRoomDocRef(st.roomCode), { seats }); };
+window.hostStartOnlineGame = async function() { const st = window.OnlineState; if (!st.enabled || !st.isHost || !st.roomData) return; const seats = st.roomData.seats || []; const occupied = seats.filter(s => Boolean(s.uid || s.isAI)); if (occupied.length < 2) { showToast('至少需要 2 人在座才能开始，请等待好友加入或点"+1 电脑"！', 2200); return; } closeLobbyModal(); await window.startNewRound(); };
+window.leaveOnlineRoom = function() {
+const st = window.OnlineState;
+const activeCode = st && st.roomCode;
+if (activeCode && st.roomData && Array.isArray(st.roomData.seats) && currentUser) {
+const myIdx = st.roomData.seats.findIndex(s => s.uid === currentUser.uid);
+if (myIdx >= 0) {
+const nextSeats = st.roomData.seats.map((s, idx) => idx === myIdx
+? { ...s, uid: null, name: '空座位', isAI: false, isActive: false, isFolded: true, hand: [], statusText: '空位' }
+: s);
+const leavingName = (st.roomData.seats[myIdx] && st.roomData.seats[myIdx].name) || '玩家';
+try {
+updateDoc(getRoomDocRef(activeCode), {
+seats: nextSeats,
+lastEvent: { id: Date.now() + Math.random(), text: `${leavingName} 已退出房间与牌桌` }
+});
+} catch (e) {}
+}
+}
+if (unsubRoom) { unsubRoom(); unsubRoom = null; }
+if (st) {
+st.enabled = false;
+st.roomCode = null;
+st.roomData = null;
+st.isHost = false;
+st.mySeatIndex = 0;
+st.seated = false;
+}
+const badgeEl = document.getElementById('headerRoomBadge');
+if (badgeEl) badgeEl.textContent = '联机大厅';
+if (typeof window.exitGameAndTableImmediately === 'function') {
+window.exitGameAndTableImmediately('已退出房间与游戏桌');
+} else {
+renderLobbyUI();
+}
+};
+window.switchToOfflineMode = function() {
+if (unsubRoom) { unsubRoom(); unsubRoom = null; }
+window.OnlineState.enabled = false;
+window.OnlineState.roomCode = null;
+window.OnlineState.roomData = null;
+window.OnlineState.isHost = false;
+window.OnlineState.seated = false;
+const badgeEl = document.getElementById('headerRoomBadge');
+if (badgeEl) badgeEl.textContent = '联机大厅';
+if (typeof window.exitGameAndTableImmediately === 'function') {
+window.exitGameAndTableImmediately('已退出房间并切回单机模式');
+} else {
+closeLobbyModal();
+}
+};
+function subscribeToRoom(code) { if (unsubRoom) unsubRoom(); window.OnlineState.enabled = true; window.OnlineState.roomCode = code; document.getElementById('headerRoomBadge').textContent = `房号:${code}`; unsubRoom = onSnapshot(getRoomDocRef(code), (snap) => { if (!snap.exists()) return; const data = snap.data(); window.OnlineState.roomData = data; window.OnlineState.isHost = (data.hostUid === currentUser?.uid); const mySeat = (data.seats || []).findIndex(s => s.uid === currentUser?.uid); window.OnlineState.mySeatIndex = mySeat; window.OnlineState.seated = mySeat >= 0; renderLobbyUI(); if (mySeat >= 0) { window.syncGameFromCloudRoom(data); } }); }
+function renderLobbyUI() { renderNetLineBar(); const st = window.OnlineState; const entrySec = document.getElementById('lobbyEntrySection'); const roomSec = document.getElementById('lobbyRoomSection'); if (!st.enabled || !st.roomData) { entrySec.classList.remove('hidden'); roomSec.classList.add('hidden'); return; } entrySec.classList.add('hidden'); roomSec.classList.remove('hidden'); document.getElementById('displayRoomCode').textContent = st.roomCode; const occupiedCount = st.roomData.seats.filter(s => Boolean(s.uid || s.isAI)).length; const countEl = document.getElementById('occupiedCountLabel'); if (countEl) countEl.textContent = String(occupiedCount); const listEl = document.getElementById('roomSeatsList'); listEl.innerHTML = st.roomData.seats.map((s, idx) => { const occupied = Boolean(s.uid || s.isAI); const isMe = s.uid === currentUser?.uid; const bg = occupied ? 'rgba(6,78,59,.6)' : 'rgba(0,0,0,.35)'; const bd = occupied ? 'rgba(16,185,129,.45)' : 'rgba(255,255,255,.12)'; const nameColor = occupied ? '#fff' : '#64748b'; const displayName = (s.name || '空座位').length > 5 ? (s.name || '').slice(0, 5) + '…' : (s.name || '空座位'); return `<div style="background:${bg};border:1px solid ${bd};border-radius:8px;padding:3px 5px;text-align:center;"><div style="font-size:9px;color:#94a3b8;">${idx + 1}号位${isMe ? '·我' : ''}</div><div style="font-size:10px;font-weight:900;color:${nameColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${displayName}</div><div style="font-size:9px;">${s.isAI ? '🤖电脑' : occupied ? '✅真人' : '虚位'}</div></div>`; }).join(''); if (st.isHost) { document.getElementById('hostControlsArea').classList.remove('hidden'); document.getElementById('guestWaitingTip').classList.add('hidden'); } else { document.getElementById('hostControlsArea').classList.add('hidden'); document.getElementById('guestWaitingTip').classList.remove('hidden'); } }
+window.pushRoomStateToCloud = async function(patchObj) { const st = window.OnlineState; if (!st.enabled || !st.roomCode) return; try { await updateDoc(getRoomDocRef(st.roomCode), patchObj); } catch (e) {} };
+initCloudMultiplayer().catch(() => {});
+</script>
+<script>
+const SoundFX = { enabled: true, synth: null, init() { if (!this.synth && window.Tone) { this.synth = new Tone.PolySynth(Tone.Synth).toDestination(); this.synth.volume.value = -8; } }, play(type) { if (!this.enabled) return; try { this.init(); if (Tone.context.state !== 'running') Tone.start(); const now = Tone.now(); if (type === 'deal') this.synth.triggerAttackRelease('C5', '32n', now); else if (type === 'bet') this.synth.triggerAttackRelease(['E4', 'A4'], '16n', now); else if (type === 'raise') this.synth.triggerAttackRelease(['G4', 'B4', 'D5'], '16n', now); else if (type === 'fold') this.synth.triggerAttackRelease('F3', '16n', now); else if (type === 'compare') this.synth.triggerAttackRelease(['C3', 'G3', 'C4', 'E4'], '8n', now); else if (type === 'win') this.synth.triggerAttackRelease(['C4', 'E4', 'G4', 'C5'], '8n', now); else if (type === 'tick') this.synth.triggerAttackRelease('G5', '64n', now); } catch (e) {} } };
+function toggleSound() { SoundFX.enabled = !SoundFX.enabled; document.getElementById('soundToggleBtn').textContent = SoundFX.enabled ? '🔊' : '🔇'; }
+const RANK_LABELS = { 2: '2', 3: '3', 4: '4', 5: '5', 6: '6', 7: '7', 8: '8', 9: '9', 10: '10', 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
+const SUITS = [ { key: 'spade', symbol: '♠', color: 'text-slate-900' }, { key: 'heart', symbol: '♥', color: 'text-rose-600' }, { key: 'club', symbol: '♣', color: 'text-slate-900' }, { key: 'diamond', symbol: '♦', color: 'text-rose-600' } ];
+const SEAT_AVATARS = ['😎', '🐼', '🤖', '🦊', '🐯', '🦁', '🐲', '🐨'];
+const TOTAL_TABLE_SEATS = 8;
+const TURN_LIMIT_SECONDS = 10;
+const MAX_ROUNDS = 30;
+const ANTE = 5;
+const MAX_BLIND_STAKE = 10;
+const MAX_SEEN_STAKE = 20;
+const FORCE_AGREE_COMPARE_COUNT = 3;
+const GameState = {
+players: Array.from({ length: TOTAL_TABLE_SEATS }, (_, idx) => ({
+id: idx, name: idx === 0 ? '我 (玩家)' : (idx <= 3 ? ['电脑·功夫', '电脑·诸葛', '电脑·阿狸'][idx - 1] : '空座位'),
+isHuman: idx === 0, isAI: idx >= 1 && idx <= 3, isActive: idx <= 3, score: 500, hand: [], hasSeen: false, isFolded: false, isWinner: false, invested: 0,
+blindRounds: 0, timeoutCount: 0, statusText: idx <= 3 ? '准备中' : '空位'
+})),
+pot: 0,
+currentStake: 5,
+roundCount: 0, turnStepsInRound: 0, phase: 'IDLE', dealerIndex: 0, currentTurn: 0, rule235: true,
+pendingCompare: null,
+comparePairCounts: {},
+aiTimer: null, turnTimerInterval: null, turnDeadline: null, turnRemaining: TURN_LIMIT_SECONDS, timeoutHandledForDeadline: null
+};
+window.onload = function() { updateTopBoard(); renderAllSeats(); renderActionButtons(); };
+window.exitGameAndTableImmediately = function(reasonText = '已退出游戏及游戏桌') {
+clearTimeout(GameState.aiTimer);
+clearTurnTimer();
+GameState.aiTimer = null;
+GameState.pendingCompare = null;
+GameState.comparePairCounts = {};
+GameState.pot = 0;
+GameState.currentStake = 5;
+GameState.roundCount = 0;
+GameState.turnStepsInRound = 0;
+GameState.phase = 'IDLE';
+for (let i = 0; i < TOTAL_TABLE_SEATS; i++) {
+const p = GameState.players[i];
+if (!p) continue;
+p.hand = [];
+p.hasSeen = false;
+p.isFolded = false;
+p.isWinner = false;
+p.invested = 0;
+p.blindRounds = 0;
+p.timeoutCount = 0;
+if (i === 0) {
+p.isActive = true;
+p.isHuman = true;
+p.isAI = false;
+p.name = '我 (玩家)';
+p.score = 500;
+p.statusText = '已退桌';
+} else if (i <= 3) {
+p.isActive = true;
+p.isHuman = false;
+p.isAI = true;
+p.name = ['电脑·功夫', '电脑·诸葛', '电脑·阿狸'][i - 1];
+p.score = 500;
+p.statusText = '准备中';
+} else {
+p.isActive = false;
+p.isHuman = false;
+p.isAI = false;
+p.name = '空座位';
+p.score = 500;
+p.statusText = '空位';
+}
+}
+['lobbyModal', 'rulesModal', 'compareModal', 'compareConfirmModal', 'topSettlementBanner', 'bottomNextRoundBtn'].forEach(id => {
+const el = document.getElementById(id);
+if (el) el.classList.add('hidden');
+});
+updateTopBoard();
+renderAllSeats(false);
+updateTurnHighlight();
+renderActionButtons();
+showToast(reasonText, 1200);
+setTimeout(() => {
+try {
+if (window.plus && window.plus.runtime && typeof window.plus.runtime.quit === 'function') {
+window.plus.runtime.quit();
+return;
+}
+} catch (e) {}
+try {
+window.open('', '_self');
+window.close();
+} catch (e) {}
+}, 60);
+};
+function getComparePairKey(localSeatA, localSeatB) {
+const rA = localToRealSeat(localSeatA);
+const rB = localToRealSeat(localSeatB);
+return rA < rB ? `${rA}_${rB}` : `${rB}_${rA}`;
+}
+function getComparePairCount(localSeatA, localSeatB) {
+const key = getComparePairKey(localSeatA, localSeatB);
+return Number((GameState.comparePairCounts && GameState.comparePairCounts[key]) || 0);
+}
+function incrementComparePairCount(localSeatA, localSeatB) {
+if (!GameState.comparePairCounts) GameState.comparePairCounts = {};
+const key = getComparePairKey(localSeatA, localSeatB);
+const nextVal = Number(GameState.comparePairCounts[key] || 0) + 1;
+GameState.comparePairCounts[key] = nextVal;
+return nextVal;
+}
+function toggle235Rule() { if (window.OnlineState && window.OnlineState.enabled && !window.OnlineState.isHost) { showToast('仅房主可修改房间规则！', 1600); return; } GameState.rule235 = !GameState.rule235; update235RuleBtn(); if (window.OnlineState && window.OnlineState.enabled) { syncFullLocalToCloud(`房主${GameState.rule235 ? '开启' : '关闭'}了「235吃豹子」规则`); } }
+function update235RuleBtn() { const btn = document.getElementById('rule235Btn'); if (!btn) return; if (GameState.rule235) { btn.textContent = '✨ 235吃豹子: 开'; btn.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-300 transition'; } else { btn.textContent = '✨ 235吃豹子: 关'; btn.className = 'text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800/80 border border-slate-600 text-slate-400 transition'; } }
+function evaluateZJHHand(cards) { const sorted = [...cards].sort((a, b) => b.rank - a.rank); const r0 = sorted[0].rank, r1 = sorted[1].rank, r2 = sorted[2].rank; const s0 = sorted[0].suit.key, s1 = sorted[1].suit.key, s2 = sorted[2].suit.key; const isFlush = (s0 === s1 && s1 === s2); const isNormalStraight = (r0 - 1 === r1 && r1 - 1 === r2); const isA23 = (r0 === 14 && r1 === 3 && r2 === 2); const isStraight = isNormalStraight || isA23; if (r0 === r1 && r1 === r2) { return { tier: 6, typeName: `豹子 (${RANK_LABELS[r0]}三条)`, scoreKey: [6, r0, r1, r2], is235: false }; } if (isFlush && isStraight) { const straightRank = isA23 ? 13.5 : r0; return { tier: 5, typeName: `顺金 (${isA23 ? 'A23' : RANK_LABELS[r0] + RANK_LABELS[r1] + RANK_LABELS[r2]})`, scoreKey: [5, straightRank, 0, 0], is235: false }; } if (isFlush) { return { tier: 4, typeName: `金花 (${RANK_LABELS[r0]}大)`, scoreKey: [4, r0, r1, r2], is235: false }; } if (isStraight) { const straightRank = isA23 ? 13.5 : r0; return { tier: 3, typeName: `顺子 (${isA23 ? 'A23' : RANK_LABELS[r0] + RANK_LABELS[r1] + RANK_LABELS[r2]})`, scoreKey: [3, straightRank, 0, 0], is235: false }; } if (r0 === r1 || r1 === r2) { const pairRank = r1; const kicker = (r0 === r1) ? r2 : r0; return { tier: 2, typeName: `对${RANK_LABELS[pairRank]}`, scoreKey: [2, pairRank, kicker, 0], is235: false }; } const is235 = (!isFlush && r0 === 5 && r1 === 3 && r2 === 2); return { tier: 1, typeName: is235 ? '特殊散牌 235' : `单张 ${RANK_LABELS[r0]}`, scoreKey: [1, r0, r1, r2], is235 }; }
+function compareZJHHands(cardsA, cardsB, allow235 = true) { const evalA = evaluateZJHHand(cardsA), evalB = evaluateZJHHand(cardsB); if (allow235) { if (evalA.is235 && evalB.tier === 6) return true; if (evalB.is235 && evalA.tier === 6) return false; } for (let i = 0; i < 4; i++) { if (evalA.scoreKey[i] !== evalB.scoreKey[i]) return evalA.scoreKey[i] > evalB.scoreKey[i]; } return false; }
+function create52Deck() { const deck = []; let uid = 1; for (let r = 2; r <= 14; r++) { for (let s = 0; s < 4; s++) { deck.push({ id: `c_${uid++}`, rank: r, suit: SUITS[s], label: RANK_LABELS[r] }); } } for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; } return deck; }
+function sortThreeCards(cards) { return [...cards].sort((a, b) => b.rank - a.rank); }
+function getAlivePlayers() { return GameState.players.filter(p => p.isActive && !p.isFolded); }
+function isMixedState() { if (GameState.phase !== 'PLAYING') return false; const alive = getAlivePlayers(); if (alive.length <= 2) return false; const hasSeenCount = alive.filter(p => p.hasSeen).length; const blindCount = alive.filter(p => !p.hasSeen).length; return hasSeenCount > 0 && blindCount > 0; }
+function canPlayerCompare(p) { if (!p || !p.isActive || p.isFolded) return false; if (GameState.pendingCompare) return false; if (isMixedState()) return false; return true; }
+function getCompareTargetsFor(p) { if (!canPlayerCompare(p)) return []; return getAlivePlayers().filter(x => x.id !== p.id); }
+function recordBlindAction(p) { if (!p.hasSeen) p.blindRounds = (p.blindRounds || 0) + 1; }
+function mustForceSee(_p) { return false; }
+function clearTurnTimer() { if (GameState.turnTimerInterval) { clearInterval(GameState.turnTimerInterval); GameState.turnTimerInterval = null; } for (let i = 0; i < TOTAL_TABLE_SEATS; i++) { const badge = document.getElementById(`p${i}TimerBadge`); if (badge) badge.classList.add('hidden'); } }
+function startTurnTimer(remainMs = TURN_LIMIT_SECONDS * 1000) { clearTurnTimer(); if (GameState.phase !== 'PLAYING') return; const deadline = Date.now() + Math.min(TURN_LIMIT_SECONDS * 1000, Math.max(0, remainMs)); GameState.turnDeadline = deadline; GameState.timeoutHandledForDeadline = null; const tick = () => { if (GameState.phase !== 'PLAYING') { clearTurnTimer(); return; } const msLeft = GameState.turnDeadline - Date.now(); const secLeft = Math.max(0, Math.min(TURN_LIMIT_SECONDS, Math.ceil(msLeft / 1000))); const prevSec = GameState.turnRemaining; GameState.turnRemaining = secLeft; updateTurnTimerUI(secLeft); if (secLeft <= 3 && secLeft > 0 && secLeft !== prevSec && GameState.currentTurn === 0) { SoundFX.play('tick'); } if (msLeft <= 0) { handleTurnTimeout(); } }; tick(); GameState.turnTimerInterval = setInterval(tick, 250); }
+function updateTurnTimerUI(secLeft) { const isUrgent = secLeft <= 3; for (let i = 0; i < TOTAL_TABLE_SEATS; i++) { const badge = document.getElementById(`p${i}TimerBadge`); if (!badge) continue; if (i === GameState.currentTurn && GameState.phase === 'PLAYING') { badge.classList.remove('hidden'); badge.textContent = `⏱${secLeft}s`; badge.className = isUrgent ? 'px-1 py-0.2 rounded-full bg-rose-600 text-white border border-amber-300 text-[9px] font-black shadow timer-urgent' : 'px-1 py-0.2 rounded-full bg-amber-500 text-black text-[9px] font-black shadow'; } else { badge.classList.add('hidden'); } } const actionTimerEl = document.getElementById('actionTimerText'); if (actionTimerEl) { actionTimerEl.textContent = `${secLeft}s`; actionTimerEl.className = isUrgent ? 'text-rose-400 font-black' : 'text-amber-300 font-black'; } }
+function handleTurnTimeout() {
+if (GameState.timeoutHandledForDeadline === GameState.turnDeadline) return;
+GameState.timeoutHandledForDeadline = GameState.turnDeadline;
+clearTurnTimer();
+if (GameState.pendingCompare) {
+if (!window.OnlineState || !window.OnlineState.enabled || window.OnlineState.isHost) {
+respondCompareRequest(Boolean(GameState.pendingCompare.forceAgree));
+}
+return;
+}
+const activeSeat = GameState.currentTurn;
+const activePlayer = GameState.players[activeSeat];
+if (!activePlayer || !activePlayer.isActive || activePlayer.isFolded) return;
+if (window.OnlineState && window.OnlineState.enabled) {
+const canExecute = (activeSeat === 0 && !activePlayer.isAI) || (activePlayer.isAI && window.OnlineState.isHost);
+if (!canExecute) return;
+}
+if (activeSeat === 0) {
+closeCompareModal();
+activePlayer.timeoutCount = (activePlayer.timeoutCount || 0) + 1;
+const count = activePlayer.timeoutCount;
+if (count === 1) { onPlayerCall(0); showToast(`⏰ 超时，系统自动为您跟注 (1/2)`, 1500); }
+else { activePlayer.timeoutCount = 0; onPlayerFold(0); showToast(`⏰ 超时，系统自动为您弃牌！`, 1500); }
+} else {
+onPlayerFold(activeSeat);
+}
+}
+function realToLocalSeat(realSeat) { if (!window.OnlineState || !window.OnlineState.enabled) return realSeat; return (realSeat - window.OnlineState.mySeatIndex + TOTAL_TABLE_SEATS) % TOTAL_TABLE_SEATS; }
+function localToRealSeat(localSeat) { if (!window.OnlineState || !window.OnlineState.enabled) return localSeat; return (localSeat + window.OnlineState.mySeatIndex) % TOTAL_TABLE_SEATS; }
+function syncCompareConfirmModal() {
+const modal = document.getElementById('compareConfirmModal');
+if (!modal) return;
+const pc = GameState.pendingCompare;
+if (!pc || GameState.phase !== 'PLAYING') {
+modal.classList.add('hidden');
+return;
+}
+const targetLocalSeat = realToLocalSeat(pc.targetRealSeat);
+const challengerLocalSeat = realToLocalSeat(pc.challengerRealSeat);
+const challenger = GameState.players[challengerLocalSeat];
+const target = GameState.players[targetLocalSeat];
+const isMyTurnToRespond = (targetLocalSeat === 0) && target && target.isActive && !target.isFolded && !target.isAI;
+if (!isMyTurnToRespond) {
+modal.classList.add('hidden');
+return;
+}
+const cName = challenger ? challenger.name : '对手';
+const pairCount = pc.pairCount || getComparePairCount(challengerLocalSeat, targetLocalSeat);
+const rejectBtn = document.getElementById('rejectCompareBtn');
+const descEl = document.getElementById('compareConfirmDesc');
+if (pc.forceAgree || pairCount >= FORCE_AGREE_COMPARE_COUNT) {
+descEl.textContent = `${cName} 与您第 ${pairCount} 次比牌（已投 ${pc.cost} 分）：第3次比牌不许拒绝，必须同意！`;
+if (rejectBtn) {
+rejectBtn.disabled = true;
+rejectBtn.textContent = '🚫 不许拒绝';
+rejectBtn.className = 'flex-1 py-2 rounded-xl bg-slate-700 text-slate-400 font-black text-xs cursor-not-allowed opacity-60';
+}
+} else {
+descEl.textContent = `${cName} 第 ${pairCount} 次向您发起比牌（已投 ${pc.cost} 分，满${FORCE_AGREE_COMPARE_COUNT}次不许拒绝），是否同意？`;
+if (rejectBtn) {
+rejectBtn.disabled = false;
+rejectBtn.textContent = '❌ 拒绝比牌';
+rejectBtn.className = 'flex-1 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-red-600 text-white font-black text-xs shadow';
+}
+}
+modal.classList.remove('hidden');
+}
+window.syncGameFromCloudRoom = function(data) {
+if (!data || data.status === 'WAITING') return; closeLobbyModal();
+if (data.lastEvent && data.lastEvent.id !== window.OnlineState.lastActionId) { window.OnlineState.lastActionId = data.lastEvent.id; if (data.lastEvent.text) showToast(data.lastEvent.text, 2000); }
+GameState.pot = data.pot; GameState.currentStake = data.currentStake || 5; GameState.roundCount = data.roundCount; GameState.turnStepsInRound = data.turnStepsInRound || 0; GameState.phase = data.status;
+GameState.pendingCompare = data.pendingCompare || null;
+GameState.comparePairCounts = data.comparePairCounts || {};
+GameState.dealerIndex = realToLocalSeat(data.dealerIndex); GameState.currentTurn = realToLocalSeat(data.currentTurn); GameState.rule235 = data.rule235 !== false;
+for (let localIdx = 0; localIdx < TOTAL_TABLE_SEATS; localIdx++) {
+const realIdx = localToRealSeat(localIdx); const s = data.seats[realIdx]; const p = GameState.players[localIdx]; const active = Boolean(s.uid || s.isAI);
+p.isActive = active; p.name = localIdx === 0 ? `${s.name} (我)` : (active ? s.name : '空座位'); p.isHuman = (localIdx === 0); p.isAI = Boolean(s.isAI);
+p.score = s.score; p.hand = active ? sortThreeCards(s.hand || []) : []; p.hasSeen = Boolean(s.hasSeen); p.isFolded = Boolean(s.isFolded); p.isWinner = Boolean(s.isWinner); p.invested = s.invested || 0;
+p.blindRounds = s.blindRounds || 0; p.statusText = active ? (s.statusText || '准备中') : '空位';
+}
+const p0NameEl = document.getElementById('p0Name'); if (p0NameEl) p0NameEl.textContent = GameState.players[0].name;
+update235RuleBtn(); updateTopBoard(); renderAllSeats(); updateTurnHighlight(); renderActionButtons(); syncCompareConfirmModal();
+if (data.status === 'PLAYING') { const remain = (typeof data.turnRemainMs === 'number' && data.turnRemainMs > 0) ? data.turnRemainMs : TURN_LIMIT_SECONDS * 1000; startTurnTimer(remain); } else { clearTurnTimer(); }
+if (window.OnlineState.isHost && data.status === 'PLAYING') {
+if (GameState.pendingCompare) {
+const targetLocalSeat = realToLocalSeat(GameState.pendingCompare.targetRealSeat);
+const targetPlayer = GameState.players[targetLocalSeat];
+if (targetPlayer && targetPlayer.isActive && targetPlayer.isAI && !targetPlayer.isFolded) {
+clearTimeout(GameState.aiTimer);
+GameState.aiTimer = setTimeout(() => aiDecideCompare(targetPlayer), 850);
+}
+} else {
+const activePlayer = GameState.players[GameState.currentTurn];
+if (activePlayer && activePlayer.isActive && activePlayer.isAI && !activePlayer.isFolded) {
+clearTimeout(GameState.aiTimer);
+GameState.aiTimer = setTimeout(() => aiMakeMove(activePlayer), 950);
+}
+}
+}
+if (data.status === 'ENDED' && data.settleInfo) { showSettlementBanner(data.settleInfo); } else { document.getElementById('topSettlementBanner').classList.add('hidden'); document.getElementById('bottomNextRoundBtn').classList.add('hidden'); }
+};
+function syncFullLocalToCloud(eventText = '', settleInfo = null) {
+if (!window.OnlineState || !window.OnlineState.enabled) return;
+const seatsPayload = Array.from({ length: TOTAL_TABLE_SEATS }, (_, realIdx) => {
+const localIdx = realToLocalSeat(realIdx); const p = GameState.players[localIdx]; const oldSeat = window.OnlineState.roomData.seats[realIdx];
+return { seat: realIdx, uid: oldSeat.uid, name: oldSeat.name, isAI: oldSeat.isAI, isActive: Boolean(oldSeat.uid || oldSeat.isAI), score: p.score, hand: p.hand, hasSeen: p.hasSeen, isFolded: p.isFolded, isWinner: p.isWinner, invested: p.invested, blindRounds: p.blindRounds || 0, statusText: p.statusText };
+});
+const patch = { status: GameState.phase, seats: seatsPayload, pot: GameState.pot, currentStake: GameState.currentStake, roundCount: GameState.roundCount, turnStepsInRound: GameState.turnStepsInRound, dealerIndex: localToRealSeat(GameState.dealerIndex), currentTurn: localToRealSeat(GameState.currentTurn), pendingCompare: GameState.pendingCompare, comparePairCounts: GameState.comparePairCounts || {}, turnRemainMs: GameState.phase === 'PLAYING' ? TURN_LIMIT_SECONDS * 1000 : null, rule235: GameState.rule235, settleInfo: settleInfo };
+if (eventText) { patch.lastEvent = { id: Date.now() + Math.random(), text: eventText }; }
+window.pushRoomStateToCloud(patch);
+}
+function startNewRound() {
+if (window.OnlineState && window.OnlineState.enabled && !window.OnlineState.isHost) { showToast('请等待房主开启下一局！', 1800); return; }
+clearTimeout(GameState.aiTimer); clearTurnTimer();
+document.getElementById('topSettlementBanner').classList.add('hidden');
+document.getElementById('bottomNextRoundBtn').classList.add('hidden');
+closeCompareModal();
+document.getElementById('compareConfirmModal').classList.add('hidden');
+if (window.OnlineState && window.OnlineState.enabled && window.OnlineState.roomData) { for (let localIdx = 0; localIdx < TOTAL_TABLE_SEATS; localIdx++) { const realIdx = localToRealSeat(localIdx); const s = window.OnlineState.roomData.seats[realIdx]; const p = GameState.players[localIdx]; const active = Boolean(s.uid || s.isAI); p.isActive = active; p.isAI = Boolean(s.isAI); p.name = localIdx === 0 ? `${s.name} (我)` : (active ? s.name : '空座位'); } }
+const seatedPlayers = GameState.players.filter(p => p.isActive); if (seatedPlayers.length < 2) { showToast('至少需要 2 名玩家才能开局！', 1800); return; }
+const deck = create52Deck();
+GameState.pot = 0; GameState.currentStake = 5; GameState.roundCount = 1; GameState.turnStepsInRound = 0; GameState.phase = 'PLAYING'; GameState.pendingCompare = null; GameState.comparePairCounts = {};
+let dealIdx = 0;
+for (let i = 0; i < TOTAL_TABLE_SEATS; i++) {
+const p = GameState.players[i];
+p.isWinner = false;
+p.blindRounds = 0;
+p.timeoutCount = 0;
+if (p.isActive) { p.hand = sortThreeCards(deck.slice(dealIdx * 3, (dealIdx + 1) * 3)); dealIdx++; p.hasSeen = false; p.isFolded = false; p.score -= ANTE; p.invested = ANTE; p.statusText = '暗牌闷注'; GameState.pot += ANTE; } else { p.hand = []; p.hasSeen = false; p.isFolded = true; p.invested = 0; p.statusText = '空位'; }
+}
+let firstTurn = (GameState.dealerIndex + 1) % TOTAL_TABLE_SEATS; while (!GameState.players[firstTurn].isActive) { firstTurn = (firstTurn + 1) % TOTAL_TABLE_SEATS; }
+GameState.currentTurn = firstTurn; GameState.dealerIndex = firstTurn; SoundFX.play('deal');
+if (window.OnlineState && window.OnlineState.enabled) { syncFullLocalToCloud(`新的一局开始（共 ${seatedPlayers.length} 人参战，上限 ${MAX_ROUNDS} 轮），每人投入 ${ANTE} 分底注！`, null); return; }
+updateTopBoard(); renderAllSeats(); processNextTurn();
+}
+window.startNewRound = startNewRound;
+function advanceTurn(eventText = '') {
+const alive = getAlivePlayers(); if (alive.length === 1) { endRoundAndSettle(alive[0], '其余对手均已弃牌'); return; }
+GameState.turnStepsInRound++; if (GameState.turnStepsInRound >= alive.length) { GameState.turnStepsInRound = 0; GameState.roundCount++; }
+if (GameState.roundCount > MAX_ROUNDS) { GameState.roundCount = MAX_ROUNDS; let winner = alive[0]; for (let i = 1; i < alive.length; i++) { if (compareZJHHands(alive[i].hand, winner.hand, GameState.rule235)) { winner = alive[i]; } } endRoundAndSettle(winner, `达到 ${MAX_ROUNDS} 轮上限，全员开牌比大小！`); return; }
+let next = (GameState.currentTurn + 1) % TOTAL_TABLE_SEATS; while (!GameState.players[next].isActive || GameState.players[next].isFolded) { next = (next + 1) % TOTAL_TABLE_SEATS; }
+GameState.currentTurn = next;
+if (window.OnlineState && window.OnlineState.enabled) { syncFullLocalToCloud(eventText); return; }
+updateTopBoard(); renderAllSeats(); processNextTurn();
+}
+function processNextTurn() {
+syncCompareConfirmModal();
+if (GameState.pendingCompare) {
+updateTurnHighlight(); renderAllSeats(); renderActionButtons(); startTurnTimer();
+const targetLocalSeat = realToLocalSeat(GameState.pendingCompare.targetRealSeat);
+const targetPlayer = GameState.players[targetLocalSeat];
+if (targetPlayer && targetPlayer.isActive && !targetPlayer.isFolded && targetPlayer.isAI) {
+clearTimeout(GameState.aiTimer);
+GameState.aiTimer = setTimeout(() => aiDecideCompare(targetPlayer), 850);
+}
+return;
+}
+const currentPlayer = GameState.players[GameState.currentTurn];
+updateTurnHighlight(); renderAllSeats(); renderActionButtons(); startTurnTimer();
+if (currentPlayer && currentPlayer.isActive && !currentPlayer.isHuman && !currentPlayer.isFolded) { clearTimeout(GameState.aiTimer); GameState.aiTimer = setTimeout(() => { aiMakeMove(currentPlayer); }, 850); }
+}
+function onPlayerSeeCards(playerId) { if (GameState.phase !== 'PLAYING') return; const p = GameState.players[playerId]; if (!p.isActive || p.hasSeen || p.isFolded) return; p.hasSeen = true; p.statusText = '已看牌'; SoundFX.play('deal'); if (playerId === 0) { const evalRes = evaluateZJHHand(p.hand); showToast(`👀 您的牌型：【${evalRes.typeName}】（已看牌变紫）`, 2000); } if (window.OnlineState && window.OnlineState.enabled) { syncFullLocalToCloud(`${p.name} 选择了看牌`); return; } renderAllSeats(); renderActionButtons(); }
+function getCallCostForPlayer(p) { return p.hasSeen ? GameState.currentStake * 2 : GameState.currentStake; }
+function getCompareCostForPlayer(p) { return p.hasSeen ? GameState.currentStake * 2 : GameState.currentStake; }
+function onPlayerCall(playerId) {
+if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== playerId || GameState.pendingCompare) return;
+const p = GameState.players[playerId];
+clearTurnTimer(); const cost = getCallCostForPlayer(p); const wasBlind = !p.hasSeen;
+p.score -= cost; p.invested += cost; GameState.pot += cost; p.statusText = `${p.hasSeen ? '明跟' : '闷跟'}+${cost}`;
+recordBlindAction(p); SoundFX.play('bet'); advanceTurn(`${p.name} ${wasBlind ? '闷跟' : '跟注'} ${cost} 分`);
+}
+function onPlayerRaise(playerId) {
+if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== playerId || GameState.pendingCompare) return;
+const p = GameState.players[playerId];
+if (GameState.currentStake >= MAX_BLIND_STAKE) { if (playerId === 0) showToast('已达封顶 (闷10/看20)！', 1500); return; }
+clearTurnTimer(); GameState.currentStake = MAX_BLIND_STAKE;
+const cost = getCallCostForPlayer(p); const wasBlind = !p.hasSeen;
+p.score -= cost; p.invested += cost; GameState.pot += cost; p.statusText = `${p.hasSeen ? '明加' : '闷加'}+${cost}`;
+recordBlindAction(p); SoundFX.play('raise'); showToast(`🔥 ${p.name} 加注！当前 闷${GameState.currentStake}/看${GameState.currentStake*2} 分`, 1800); advanceTurn(`🔥 ${p.name} 加注`);
+}
+function onPlayerFold(playerId) { if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== playerId || GameState.pendingCompare) return; clearTurnTimer(); const p = GameState.players[playerId]; p.isFolded = true; p.statusText = '已弃牌'; SoundFX.play('fold'); showToast(`🏳️ ${p.name} 选择了弃牌`, 1600); advanceTurn(`🏳️ ${p.name} 弃牌`); }
+function openCompareModal() {
+if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== 0 || GameState.pendingCompare) return;
+const me = GameState.players[0];
+if (!canPlayerCompare(me)) { if (isMixedState()) { showToast('🔒 场上有闷牌玩家，全场禁止比牌！', 2400); } return; }
+const aliveOpponents = getCompareTargetsFor(me); if (aliveOpponents.length === 0) { showToast('当前没有可比牌的对手！', 1600); return; }
+const cost = getCompareCostForPlayer(me);
+document.getElementById('compareCostTip').textContent = `全程可比牌（投入 ${cost} 分；与同一玩家比牌满 ${FORCE_AGREE_COMPARE_COUNT} 次，对方不许拒绝必须同意）！`;
+const listEl = document.getElementById('compareTargetList');
+listEl.innerHTML = aliveOpponents.map(opp => {
+const cnt = getComparePairCount(0, opp.id);
+const nextCnt = cnt + 1;
+const mustAgree = nextCnt >= FORCE_AGREE_COMPARE_COUNT;
+const tagText = mustAgree ? `第${nextCnt}次·不许拒绝` : `已比${cnt}/${FORCE_AGREE_COMPARE_COUNT}次`;
+const btnText = mustAgree ? '⚡ 必同意比牌' : '⚔️ 请求比牌';
+const btnCls = mustAgree ? 'bg-amber-500 text-black' : 'bg-rose-600 text-white';
+return `<button onclick="closeCompareModal(); requestCompare(0, ${opp.id})" class="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-amber-500/25 border border-amber-400/50 flex items-center justify-between transition"><span class="font-black text-white text-xs">${opp.name} <span class="text-slate-400">(${opp.hasSeen ? '已看牌' : '暗牌'} · ${tagText})</span></span><span class="text-xs px-2 py-0.5 rounded ${btnCls} font-bold">${btnText}</span></button>`;
+}).join('');
+document.getElementById('compareModal').classList.remove('hidden');
+}
+function closeCompareModal() { document.getElementById('compareModal').classList.add('hidden'); }
+function settleCompareBattle(challenger, target, isForced = false) {
+const challengerWins = compareZJHHands(challenger.hand, target.hand, GameState.rule235);
+const prefix = isForced ? `⚡ 第${FORCE_AGREE_COMPARE_COUNT}次比牌不许拒绝，强制同意！` : `⚔️ ${target.name} 同意比牌，`;
+let msg = '';
+if (challengerWins) {
+target.isFolded = true;
+target.statusText = '比牌出局';
+challenger.statusText = '比牌获胜';
+msg = `${prefix}${challenger.name} 获胜！`;
+} else {
+challenger.isFolded = true;
+challenger.statusText = '比牌出局';
+target.statusText = '比牌获胜';
+msg = `${prefix}${target.name} 获胜！`;
+}
+showToast(msg, 2400);
+advanceTurn(msg);
+}
+function requestCompare(challengerId, targetId) {
+if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== challengerId || GameState.pendingCompare) return;
+const challenger = GameState.players[challengerId];
+const target = GameState.players[targetId];
+if (!target || !target.isActive || target.isFolded) return;
+if (!canPlayerCompare(challenger)) { if (challengerId === 0) showToast('🔒 当前规则下你不能比牌！', 2000); return; }
+const legal = getCompareTargetsFor(challenger).some(t => t.id === targetId);
+if (!legal) { if (challengerId === 0) showToast('🔒 不能与该玩家比牌！', 2000); return; }
+clearTurnTimer();
+const cost = getCompareCostForPlayer(challenger);
+challenger.score -= cost;
+challenger.invested += cost;
+GameState.pot += cost;
+SoundFX.play('compare');
+const pairCount = incrementComparePairCount(challengerId, targetId);
+const forceAgree = pairCount >= FORCE_AGREE_COMPARE_COUNT;
+challenger.statusText = `${forceAgree ? '强比' : '求比'}-${cost}`;
+target.statusText = forceAgree ? '第3次·不许拒' : '待同意比牌';
+GameState.pendingCompare = {
+challengerRealSeat: localToRealSeat(challengerId),
+targetRealSeat: localToRealSeat(targetId),
+cost,
+pairCount,
+forceAgree
+};
+const msg = forceAgree
+? `⚡ ${challenger.name} 第 ${pairCount} 次向 ${target.name} 发起比牌，对方不许拒绝，必须同意！`
+: `⚔️ ${challenger.name} 第 ${pairCount} 次向 ${target.name} 发起比牌，等待对方同意...`;
+showToast(msg, 2200);
+if (window.OnlineState && window.OnlineState.enabled) {
+syncFullLocalToCloud(msg);
+return;
+}
+updateTopBoard();
+renderAllSeats();
+updateTurnHighlight();
+renderActionButtons();
+syncCompareConfirmModal();
+startTurnTimer();
+if (target.isAI) {
+clearTimeout(GameState.aiTimer);
+GameState.aiTimer = setTimeout(() => aiDecideCompare(target), 850);
+}
+}
+function respondCompareRequest(accepted) {
+const pc = GameState.pendingCompare;
+if (!pc || GameState.phase !== 'PLAYING') return;
+const challengerLocal = realToLocalSeat(pc.challengerRealSeat);
+const targetLocal = realToLocalSeat(pc.targetRealSeat);
+const challenger = GameState.players[challengerLocal];
+const target = GameState.players[targetLocal];
+if (window.OnlineState && window.OnlineState.enabled) {
+const canRespond = (targetLocal === 0 && target && !target.isAI) || (target && target.isAI && window.OnlineState.isHost);
+if (!canRespond) return;
+}
+if (!accepted && pc.forceAgree) {
+showToast(`🚫 第 ${FORCE_AGREE_COMPARE_COUNT} 次比牌不许拒绝，必须同意！`, 1800);
+return;
+}
+clearTurnTimer();
+clearTimeout(GameState.aiTimer);
+document.getElementById('compareConfirmModal').classList.add('hidden');
+GameState.pendingCompare = null;
+const finalAccepted = pc.forceAgree ? true : Boolean(accepted);
+if (!finalAccepted) {
+if (challenger) {
+challenger.score += pc.cost;
+challenger.invested = Math.max(0, challenger.invested - pc.cost);
+challenger.statusText = '比牌被拒';
+}
+GameState.pot = Math.max(0, GameState.pot - pc.cost);
+if (target) target.statusText = target.hasSeen ? '已看牌' : '暗牌闷注';
+SoundFX.play('fold');
+const msg = `🙅 ${target ? target.name : '对手'} 拒绝比牌，已退回 ${challenger ? challenger.name : '发起方'} ${pc.cost} 分`;
+showToast(msg, 2200);
+advanceTurn(msg);
+return;
+}
+if (!challenger || !target) {
+advanceTurn();
+return;
+}
+settleCompareBattle(challenger, target, Boolean(pc.forceAgree));
+}
+window.respondCompareRequest = respondCompareRequest;
+function aiDecideCompare(ai) {
+if (!GameState.pendingCompare || GameState.phase !== 'PLAYING') return;
+const targetLocal = realToLocalSeat(GameState.pendingCompare.targetRealSeat);
+if (!ai || ai.id !== targetLocal || !ai.isActive || ai.isFolded) return;
+if (GameState.pendingCompare.forceAgree) {
+respondCompareRequest(true);
+return;
+}
+const evalRes = evaluateZJHHand(ai.hand);
+const highCard = evalRes.scoreKey[1];
+const accept = (evalRes.tier >= 2) || (!ai.hasSeen && Math.random() < 0.55) || (highCard >= 11 && Math.random() < 0.5);
+respondCompareRequest(accept);
+}
+function aiMakeMove(ai) {
+if (GameState.phase !== 'PLAYING' || GameState.currentTurn !== ai.id || GameState.pendingCompare) return; if (!ai.isActive || ai.isFolded) return;
+const evalRes = evaluateZJHHand(ai.hand);
+if (!ai.hasSeen) { if (GameState.currentStake >= 8 || GameState.roundCount >= 5 || Math.random() < 0.35) { ai.hasSeen = true; ai.statusText = '已看牌'; } else { if (GameState.currentStake < MAX_BLIND_STAKE && Math.random() < 0.25) { onPlayerRaise(ai.id); } else { onPlayerCall(ai.id); } return; } }
+const tier = evalRes.tier; const highCard = evalRes.scoreKey[1]; const targetsNow = getCompareTargetsFor(ai);
+if (tier >= 3) { if (GameState.currentStake < MAX_BLIND_STAKE && Math.random() < 0.45) { onPlayerRaise(ai.id); } else if (targetsNow.length > 0 && Math.random() < 0.35) { const target = targetsNow[Math.floor(Math.random() * targetsNow.length)]; requestCompare(ai.id, target.id); } else { onPlayerCall(ai.id); } return; }
+if (tier === 2) { if (targetsNow.length > 0 && Math.random() < 0.3) { const target = targetsNow[Math.floor(Math.random() * targetsNow.length)]; requestCompare(ai.id, target.id); } else if (GameState.currentStake >= 10 && highCard < 9 && Math.random() < 0.4) { onPlayerFold(ai.id); } else { onPlayerCall(ai.id); } return; }
+if (highCard >= 13 && GameState.roundCount <= 2 && GameState.currentStake <= 5 && Math.random() < 0.4) { onPlayerCall(ai.id); } else { onPlayerFold(ai.id); }
+}
+function endRoundAndSettle(winner, reasonText) { clearTurnTimer(); GameState.pendingCompare = null; document.getElementById('compareConfirmModal').classList.add('hidden'); GameState.phase = 'ENDED'; GameState.players.forEach(p => { p.isWinner = (p.id === winner.id); }); const winPot = GameState.pot; winner.score += winPot; winner.statusText = `🏆赢+${winPot}`; SoundFX.play('win'); const settleRecords = GameState.players.filter(p => p.isActive).map(p => { const netDelta = (p.id === winner.id) ? (winPot - p.invested) : (-p.invested); const evalRes = evaluateZJHHand(p.hand); return { realSeat: localToRealSeat(p.id), name: p.name, isWinner: p.id === winner.id, netDelta, finalScore: p.score, typeName: evalRes.typeName }; }); const settleInfo = { winnerName: winner.name, winPot, reasonText, records: settleRecords }; if (window.OnlineState && window.OnlineState.enabled) { syncFullLocalToCloud(`🏆 ${winner.name} 获胜，赢得底池 ${winPot} 分！`, settleInfo); return; } showSettlementBanner(settleInfo); }
+function showSettlementBanner(info) {
+if (info && Array.isArray(info.records)) { const winnerRealSeats = new Set(info.records.filter(r => r.isWinner).map(r => r.realSeat)); GameState.players.forEach(p => { p.isWinner = winnerRealSeats.has(localToRealSeat(p.id)); }); }
+updateTopBoard(); renderAllSeats(true); renderActionButtons(); updateTurnHighlight();
+const banner = document.getElementById('topSettlementBanner'); banner.classList.remove('hidden');
+document.getElementById('topSettleTitle').textContent = `🏆 ${info.winnerName} 获胜！`;
+document.getElementById('topSettleDetail').textContent = `${info.reasonText} ｜ 独揽底池 ${info.winPot} 分`;
+const scoresEl = document.getElementById('topSettleScores');
+scoresEl.innerHTML = info.records.map(rec => { const deltaStr = rec.netDelta >= 0 ? `+${rec.netDelta}` : `${rec.netDelta}`; const deltaCls = rec.netDelta >= 0 ? 'text-amber-300' : 'text-rose-400'; return `<span class="px-1.5 py-0.5 rounded border ${rec.isWinner ? 'bg-rose-600/35 border-rose-400' : 'bg-black/45 border-white/15'} text-white font-bold whitespace-nowrap">${rec.isWinner ? '👑' : ''}${rec.name}: <b class="${deltaCls}">${deltaStr}</b></span>`; }).join('');
+document.getElementById('bottomNextRoundBtn').classList.remove('hidden');
+}
+function renderCardFace(card, isMini = false, isWinnerCard = false, isSeenCard = false) {
+const sizeCls = isMini ? 'w-7 h-10 text-[10px]' : 'w-11 h-14 text-sm';
+const seenCls = isSeenCard ? 'seen-card' : '';
+const winCls = isWinnerCard ? 'winner-card' : '';
+const rankColorCls = isSeenCard ? 'text-purple-900' : card.suit.color;
+const suitColorCls = isSeenCard ? 'text-purple-800' : card.suit.color;
+return `<div class="playing-card ${sizeCls} ${seenCls} ${winCls} flex flex-col justify-between p-0.5 select-none"><div class="flex flex-col items-start leading-none ${rankColorCls}"><span class="font-black tracking-tighter">${card.label}</span><span class="text-[8px] ${suitColorCls}">${card.suit.symbol}</span></div><div class="self-end ${suitColorCls} opacity-85 ${isMini ? 'text-[10px]' : 'text-sm'} leading-none">${card.suit.symbol}</div></div>`;
+}
+function renderCardBack(isMini = false) { const sizeCls = isMini ? 'w-7 h-10' : 'w-11 h-14'; return `<div class="card-back ${sizeCls} p-0.5"><div class="card-back-inner"></div></div>`; }
+function renderRule3pBanner() { const el = document.getElementById('rule3pBanner'); if (!el) return; if (isMixedState()) { el.textContent = '🔒 明暗共存：全场禁比牌 · 自由闷牌'; el.className = 'mt-1 px-2 py-0.5 rounded-lg bg-purple-950/85 border border-purple-400/70 text-purple-200 text-[10px] font-black shadow'; el.classList.remove('hidden'); } else if (getAlivePlayers().length === 2 && GameState.phase === 'PLAYING') { el.textContent = '⚡ 2人单挑：解除明暗禁比 · 满30轮封顶 · 第3次比牌不许拒绝'; el.className = 'mt-1 px-2 py-0.5 rounded-lg bg-emerald-950/85 border border-emerald-400/70 text-emerald-200 text-[10px] font-black shadow'; el.classList.remove('hidden'); } else { el.classList.add('hidden'); } }
+function renderAllSeats(revealAll = false) {
+const isEnded = revealAll || GameState.phase === 'ENDED';
+const showAllCards = isEnded;
+renderRule3pBanner();
+for (let i = 1; i < TOTAL_TABLE_SEATS; i++) {
+const p = GameState.players[i]; const wrap = document.getElementById(`seatWrap${i}`); if (!wrap) continue;
+if (!p.isActive) { wrap.innerHTML = `<div id="player${i}Panel" class="empty-seat-box flex items-center gap-1.5 bg-black/35 px-2.5 py-1 rounded-xl border border-white/25 text-slate-400"><span class="text-xs">💺</span><span class="text-[10px] font-bold">${i + 1}号空位</span></div>`; continue; }
+const showFace = showAllCards && p.hand.length > 0;
+const isWin = isEnded && Boolean(p.isWinner);
+const isSeen = Boolean(p.hasSeen);
+const cardsHtml = (p.hand || []).map((c, idx) => `<div class="${idx === 0 ? '' : '-ml-2'}" style="z-index:${idx + 1}">${showFace ? renderCardFace(c, true, isWin, isSeen) : renderCardBack(true)}</div>`).join('');
+let badgeCls = 'bg-amber-900/80 border-amber-400/40 text-amber-200';
+if (isWin) badgeCls = 'bg-rose-700/95 border-rose-300 text-white'; else if (p.isFolded) badgeCls = 'bg-rose-950/90 border-rose-500/50 text-rose-300'; else if (p.hasSeen) badgeCls = 'bg-purple-900/90 border-purple-400/60 text-purple-200';
+const evalTag = showFace ? `<span class="mt-0.5 px-1.5 py-0 rounded ${isWin ? 'bg-rose-700/95 border-rose-300 text-white' : (isSeen ? 'bg-purple-950/85 border-purple-400/70 text-purple-200' : 'bg-black/80 border-amber-400/60 text-amber-300')} border text-[9px] font-black">${isWin ? '👑 ' : ''}${evaluateZJHHand(p.hand).typeName}</span>` : '';
+wrap.innerHTML = `<div class="flex flex-col items-center ${p.isFolded && !isWin ? 'folded-seat' : ''}"><div id="player${i}Panel" class="flex items-center gap-1.5 ${isWin ? 'bg-rose-950/80 border-rose-400' : (isSeen ? 'bg-purple-950/65 border-purple-400/35' : 'bg-black/60 border-white/20')} backdrop-blur-sm px-2 py-1 rounded-xl border shadow-md"><div class="w-6 h-6 rounded-full bg-slate-700 flex items-center justify-center text-xs border border-white/30 shrink-0">${SEAT_AVATARS[i]}</div><div class="flex flex-col leading-tight min-w-0"><div class="flex items-center gap-1"><span class="text-[10px] font-bold text-white truncate max-w-[54px]">${p.name}</span><span id="p${i}TimerBadge" class="hidden">⏱10s</span></div><div class="flex items-center gap-1 mt-0.5"><span class="text-[9px] text-amber-300 font-bold">💰${p.score}</span><span class="px-1 py-0 rounded border ${badgeCls} text-[9px] font-bold">${p.statusText}</span></div></div></div>${p.hand.length > 0 ? `<div class="mt-1 flex items-center justify-center">${cardsHtml}</div>` : ''}${evalTag}</div>`;
+}
+const me = GameState.players[0]; document.getElementById('p0Score').textContent = me.score; document.getElementById('p0Invested').textContent = me.invested;
+const p0Status = document.getElementById('p0StatusBadge'); const myWin = isEnded && Boolean(me.isWinner);
+const mySeen = Boolean(me.hasSeen);
+p0Status.textContent = me.statusText;
+if (myWin) p0Status.className = 'px-2 py-0.2 rounded bg-rose-700 border border-rose-300 text-white text-[10px] font-black';
+else if (me.isFolded) p0Status.className = 'px-2 py-0.2 rounded bg-rose-950/90 border border-rose-500/50 text-rose-300 text-[10px] font-bold';
+else if (me.hasSeen) p0Status.className = 'px-2 py-0.2 rounded bg-purple-900/90 border border-purple-400/60 text-purple-200 text-[10px] font-bold';
+else p0Status.className = 'px-2 py-0.2 rounded bg-amber-900/80 border border-amber-400/40 text-amber-200 text-[10px] font-bold';
+const p0Area = document.getElementById('p0CardsArea'); if (!me.hand || me.hand.length === 0) { p0Area.innerHTML = ''; return; }
+const showMyFace = me.hasSeen || showAllCards;
+const myCardsHtml = me.hand.map((c, idx) => `<div class="${idx === 0 ? '' : '-ml-2'}" style="z-index:${idx + 1}">${showMyFace ? renderCardFace(c, false, myWin, mySeen) : renderCardBack(false)}</div>`).join('');
+let myBadge = '';
+if (showMyFace) { const evalRes = evaluateZJHHand(me.hand); myBadge = `<span class="mt-0.5 px-2.5 py-0.2 rounded-full ${myWin ? 'bg-rose-700/95 border-rose-300 text-white' : (mySeen ? 'bg-purple-950/85 border-purple-400/70 text-purple-200' : 'bg-black/75 border-amber-400/60 text-amber-300')} border text-[10px] font-black shadow">${myWin ? '👑 胜利 · ' : ''}${evalRes.typeName}</span>`; }
+else if (!me.isFolded && GameState.phase === 'PLAYING') { myBadge = `<button onclick="onPlayerSeeCards(0)" class="mt-0.5 px-2.5 py-0.5 rounded-full bg-purple-600 hover:bg-purple-500 border border-purple-300 text-white text-[10px] font-black shadow transition active:scale-95">👀 点击看牌</button>`; }
+p0Area.innerHTML = `<div class="flex flex-col items-center ${me.isFolded && !myWin ? 'opacity-50' : ''}"><div class="flex items-center justify-center">${myCardsHtml}</div>${myBadge}</div>`;
+}
+function renderActionButtons() {
+const bar = document.getElementById('actionBar'); updateHostRestartBtn(); renderRule3pBanner();
+if (GameState.phase === 'IDLE') { bar.innerHTML = `<div class="flex items-center justify-center gap-2.5"><button onclick="startNewRound()" class="px-5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-black text-xs shadow-lg transition active:scale-95">🎮 单机人机开局</button><button onclick="openLobbyModal()" class="px-5 py-1.5 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white font-black text-xs shadow-lg transition active:scale-95">👥 8人联机大厅 (≥2人开局)</button></div>`; return; }
+if (GameState.phase === 'PLAYING') {
+if (GameState.pendingCompare) {
+const targetLocal = realToLocalSeat(GameState.pendingCompare.targetRealSeat);
+const targetName = GameState.players[targetLocal] ? GameState.players[targetLocal].name : '对手';
+const tip = GameState.pendingCompare.forceAgree ? `第${GameState.pendingCompare.pairCount}次比牌·不许拒绝` : '等待确认比牌';
+bar.innerHTML = `<span class="px-3.5 py-1 rounded-full bg-black/65 text-amber-300 text-xs font-bold border border-amber-400/40">⏳ ${targetName} ${tip} (<span id="actionTimerText">${GameState.turnRemaining}s</span>)...</span>`;
+return;
+}
+const me = GameState.players[0];
+if (me.isFolded) { bar.innerHTML = `<span class="px-3 py-1 rounded-full bg-black/55 text-slate-300 text-xs font-bold border border-white/10">您已弃牌，正在观战本局...</span>`; return; }
+if (GameState.currentTurn !== 0) { bar.innerHTML = `<span class="px-3.5 py-1 rounded-full bg-black/55 text-emerald-300 text-xs font-bold border border-white/10">⏳ 等待 ${GameState.players[GameState.currentTurn].name} 行动 (<span id="actionTimerText">${GameState.turnRemaining}s</span>)...</span>`; return; }
+const callCost = getCallCostForPlayer(me); const cmpCost = getCompareCostForPlayer(me);
+const canRaise = GameState.currentStake < MAX_BLIND_STAKE;
+const cmpTargets = getCompareTargetsFor(me); const canCmp = cmpTargets.length > 0;
+const lockedByMixed = isMixedState();
+let html = `<span class="px-2 py-1 rounded-lg bg-black/60 border border-amber-400/40 text-xs font-bold text-slate-200">⏱ <span id="actionTimerText" class="text-amber-300 font-black">${GameState.turnRemaining}s</span></span><button onclick="onPlayerFold(0)" class="px-3 py-1 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold text-xs border border-rose-400/50 shadow transition">🏳️ 弃牌</button>`;
+if (!me.hasSeen) { html += `<button onclick="onPlayerSeeCards(0)" class="px-3 py-1 rounded-lg bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs border border-purple-300/50 shadow transition">👀 看牌</button>`; }
+html += `<button onclick="onPlayerCall(0)" class="px-3.5 py-1 rounded-lg bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black font-black text-xs shadow transition active:scale-95">💰 ${me.hasSeen ? '跟注' : '闷跟'} (${callCost}分)</button>`;
+if (canRaise) { html += `<button onclick="onPlayerRaise(0)" class="px-3.5 py-1 rounded-lg bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-black font-black text-xs shadow transition active:scale-95">🔥 加注 (闷10/看20)</button>`; }
+if (canCmp) { html += `<button onclick="openCompareModal()" class="px-3.5 py-1 rounded-lg bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-black text-xs border border-purple-300/50 shadow transition active:scale-95">⚔️ 比牌 (${cmpCost}分)</button>`; }
+else if (lockedByMixed) { html += `<button onclick="showToast('🔒 场上有闷牌玩家，全场禁止比牌！', 2200)" class="px-3 py-1 rounded-lg bg-slate-800/90 text-slate-400 font-black text-xs border border-slate-600 shadow cursor-not-allowed">🔒 全场禁比牌</button>`; }
+bar.innerHTML = html; return;
+}
+bar.innerHTML = '';
+}
+function updateTopBoard() { const jackpotEl = document.getElementById('jackpotDisplay'); const prevVal = jackpotEl.textContent; const newVal = String(GameState.pot); jackpotEl.textContent = newVal; if (prevVal !== newVal) { const badge = document.getElementById('centerPotBadge'); if (badge) { badge.classList.remove('pot-pulse'); void badge.offsetWidth; badge.classList.add('pot-pulse'); } } document.getElementById('currentStakeDisplay').textContent = `${GameState.currentStake * 2} 分 (闷${GameState.currentStake})`; document.getElementById('roundDisplay').textContent = `${GameState.roundCount} / ${MAX_ROUNDS} 轮`; }
+function updateTurnHighlight() { const highlightSeat = GameState.pendingCompare ? realToLocalSeat(GameState.pendingCompare.targetRealSeat) : GameState.currentTurn; for (let i = 0; i < TOTAL_TABLE_SEATS; i++) { const panel = document.getElementById(`player${i}Panel`); if (!panel) continue; const p = GameState.players[i]; if (GameState.phase === 'PLAYING' && highlightSeat === i && p.isActive && !p.isFolded) { panel.classList.add('ring-2', 'ring-amber-400', 'bg-amber-950/75'); } else { panel.classList.remove('ring-2', 'ring-amber-400', 'bg-amber-950/75'); } } }
+let toastTimer = null;
+function showToast(msg, duration = 1800) { const el = document.getElementById('centerToast'); el.textContent = msg; el.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add('hidden'), duration); }
+function toggleRulesModal(show) { const modal = document.getElementById('rulesModal'); if (show) modal.classList.remove('hidden'); else modal.classList.add('hidden'); }
+function updateHostRestartBtn() { const btn = document.getElementById('hostRestartBtn'); if (!btn) return; const st = window.OnlineState; btn.style.display = (st && st.enabled && st.roomCode && st.isHost) ? 'inline-flex' : 'none'; }
+window.hostRestartRound = function () { const st = window.OnlineState; if (!st || !st.enabled || !st.isHost) return; clearTimeout(GameState.aiTimer); clearTurnTimer(); GameState.phase = 'IDLE'; GameState.pendingCompare = null; GameState.comparePairCounts = {}; startNewRound(); showToast('房主已重新开始一局', 1600); };
+</script>
+<script>
+(function () {
+var DESIGN_W = 824, DESIGN_H = 380; var canvas = document.getElementById('appCanvas');
+function fitCanvas() { if (!canvas) return; var vw = window.innerWidth, vh = window.innerHeight; canvas.style.width = DESIGN_W + 'px'; canvas.style.height = DESIGN_H + 'px'; var scale = Math.min(vw / DESIGN_W, vh / DESIGN_H); canvas.style.position = 'absolute'; canvas.style.left = '50%'; canvas.style.top = '50%'; canvas.style.transformOrigin = 'center center'; canvas.style.transform = 'translate(-50%, -50%) scale(' + scale.toFixed(4) + ')'; document.body.style.overflow = 'hidden'; document.body.style.background = 'radial-gradient(ellipse at 50% 50%, #134e3a 0%, #092b20 70%, #041711 100%)'; }
+window.addEventListener('resize', fitCanvas); window.addEventListener('orientationchange', function () { setTimeout(fitCanvas, 120); });
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fitCanvas); else fitCanvas();
+window.addEventListener('load', fitCanvas); setTimeout(fitCanvas, 300);
+function hoistModals() { ['lobbyModal', 'rulesModal', 'compareModal', 'compareConfirmModal'].forEach(function (id) { var el = document.getElementById(id); if (el && el.parentElement !== document.body) document.body.appendChild(el); }); }
+hoistModals(); window.addEventListener('load', hoistModals);
+})();
+</script>
+</body>
+</html
